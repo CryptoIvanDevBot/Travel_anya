@@ -1,0 +1,207 @@
+import {lazy, Suspense, useState, type FormEvent, type ReactNode} from 'react';
+import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
+import {Link,useNavigate,useParams} from 'react-router-dom';
+import {ArrowDown, ArrowUp, ChevronDown, MapPin, Plus, Save, Sparkles, Trash2} from 'lucide-react';
+import {Dialog, ErrorText, Field, Options, PageTitle, Skeleton} from './common';
+import {ApiError,api,blankCard,categories,editCard,fullMonths,json,linkTypes,quality,statuses,units,type Budget,type Card,type Destination,type Journal,type Resource,type Season,type Settings,type Spot,type Transport} from './data';
+const Coordinates=lazy(()=>import('./world').then(module=>({default:module.Coordinates})));
+
+export const cardLabels:Record<string,string> = {
+  name:'Название',country:'Страна',region:'Регион',city:'Город',lat:'Широта',lon:'Долгота',summary:'Краткое описание',
+  description:'Подробное описание',why:'Почему хотим поехать',features:'Особенности и советы',tags:'Теги',types:'Типы отдыха',
+  days:'Продолжительность',people:'Путешественники',departure:'Город отправления',status:'Статус',priority:'Приоритет',
+  cover:'Обложка',seasons:'Календарь на 12 месяцев',weather:'Комментарий о погоде',season_notes:'Сезонные особенности',
+  high_season:'Высокий сезон',low_season:'Низкий сезон',attractions:'Достопримечательности',links:'Полезные ссылки',
+  transport:'Транспорт и документы',journal:'Журнал поездки',budget:'Бюджет',rating:'Оценка',text:'Текст комментария',
+};
+
+function Text({label,value,onChange,area=false,type='text',required=false}:{label:string;value:string;onChange:(value:string)=>void;area?:boolean;type?:string;required?:boolean}){
+  return <Field label={label} wide={area}>{area?<textarea value={value} onChange={event=>onChange(event.target.value)} rows={3}/>:<input required={required} type={type} step={type==='number'?'0.01':undefined} min={type==='number'?0:undefined} value={value} onChange={event=>onChange(event.target.value)}/>}</Field>;
+}
+function NumberInput({label,value,change,min,max,step='1'}:{label:string;value:number|null;change:(value:number|null)=>void;min:number;max:number;step?:string}){
+  return <Field label={label}><input type="number" step={step} min={min} max={max} value={value??''} onChange={event=>change(event.target.value===''?null:Number(event.target.value))}/></Field>;
+}
+function Select({label,values,value,change}:{label:string;values:Record<string,string>;value:string;change:(value:string)=>void}){
+  return <Field label={label}><select value={value} onChange={event=>change(event.target.value)}><Options values={values}/></select></Field>;
+}
+function Toggle({label,checked,change}:{label:string;checked:boolean;change:(value:boolean)=>void}){
+  return <label className="check"><input type="checkbox" checked={checked} onChange={event=>change(event.target.checked)}/>{label}</label>;
+}
+function Section({title,children,open=false}:{title:string;children:ReactNode;open?:boolean}){
+  return <details className="panel edit-section" open={open || undefined}><summary>{title}<ChevronDown size={18}/></summary><div>{children}</div></details>;
+}
+function split(value:string,separator=','){return value.split(separator).map(text=>text.trim()).filter(Boolean);}
+function Delimited({label,values,change,separator=','}:{label:string;values:string[];change:(value:string[])=>void;separator?:string}){
+  const [draft,setDraft]=useState<string|null>(null);
+  return <Field label={label} wide={separator==='\n'}>{separator==='\n'
+    ?<textarea value={draft??values.join(separator)} onChange={event=>{setDraft(event.target.value);change(split(event.target.value,separator));}} onBlur={()=>setDraft(null)} />
+    :<input value={draft??values.join(', ')} onChange={event=>{setDraft(event.target.value);change(split(event.target.value));}} onBlur={()=>setDraft(null)}/>}</Field>;
+}
+const blankBudget:Budget={category:'other',minimum:'0',maximum:'0',currency:'RUB',unit:'trip',notes:'',source:'',checked:null,actual:false};
+const blankSpot:Spot={name:'',description:'',photo:'',lat:null,lon:null,price:null,website:'',map:'',priority:'normal',visited:false,notes:''};
+const blankResource:Resource={name:'',url:'',category:'other',notes:''};
+
+function Collection<T>({items,change,blank,label,render,ordered=false}:{items:T[];change:(items:T[])=>void;blank:T;label:string;render:(item:T,change:(item:T)=>void)=>ReactNode;ordered?:boolean}){
+  const move=(index:number,delta:number)=>{
+    const next=[...items];[next[index],next[index+delta]]=[next[index+delta],next[index]];change(next);
+  };
+  return <div className="collection">{items.map((item,index)=><div className="collection-item" key={index}><div className="collection-tools"><b>{label} {index+1}</b><div>{ordered&&<><button type="button" className="icon-btn" disabled={!index} aria-label="Выше" onClick={()=>move(index,-1)}><ArrowUp size={16}/></button><button type="button" className="icon-btn" disabled={index===items.length-1} aria-label="Ниже" onClick={()=>move(index,1)}><ArrowDown size={16}/></button></>}<button type="button" className="icon-btn danger" aria-label="Удалить строку" onClick={()=>change(items.filter((_,position)=>position!==index))}><Trash2 size={17}/></button></div></div><div className="form-grid">{render(item,value=>change(items.map((old,position)=>index===position?value:old)))}</div></div>)}
+    <button className="button ghost" type="button" onClick={()=>change([...items,{...blank}])}><Plus size={16}/> Добавить строку</button>
+  </div>;
+}
+
+function MoneyRows({items,change,actual=false}:{items:Budget[];change:(value:Budget[])=>void;actual?:boolean}){
+  return <Collection items={items.filter(entry=>entry.actual===actual)} change={values=>change([...items.filter(entry=>entry.actual!==actual),...values])} blank={{...blankBudget,actual}} label="Статья" render={(entry,set)=><>
+    <Select label="Категория" values={categories} value={entry.category} change={category=>set({...entry,category:category as Budget['category']})}/>
+    <Select label="Единица расчёта" values={units} value={entry.unit} change={unit=>set({...entry,unit:unit as Budget['unit']})}/>
+    {actual?<Text label="Стоимость" value={entry.minimum} type="number" onChange={minimum=>set({...entry,minimum,maximum:minimum})}/>:<>
+      <Field label="Минимум"><input type="number" min="0" step="0.01" value={entry.minimum} onChange={event=>set({...entry,minimum:event.target.value})}/></Field>
+      <Field label="Максимум"><input type="number" min="0" step="0.01" value={entry.maximum} onChange={event=>set({...entry,maximum:event.target.value})}/></Field>
+    </>}
+    <Text label="Валюта (например, RUB)" value={entry.currency} onChange={currency=>set({...entry,currency})}/>
+    <Text label="Дата актуальности" type="date" value={entry.checked??''} onChange={checked=>set({...entry,checked:checked||null})}/>
+    <Text label="Ссылка на источник" type="url" value={entry.source} onChange={source=>set({...entry,source})}/>
+    <Text label="Комментарий к стоимости" value={entry.notes} onChange={notes=>set({...entry,notes})}/>
+  </>}/>;
+}
+function TransportForm({value,change}:{value:Transport;change:(value:Transport)=>void}){
+  const fields:Partial<Record<keyof Transport,string>>={route:'Как добраться',airports:'Ближайшие аэропорты',local:'Транспорт на месте',travel_time:'Время в пути',visa:'Визовые требования',documents:'Документы'};
+  return <div className="form-grid">{Object.entries(fields).map(([field,label])=><Text key={field} label={label} value={String(value[field as keyof Transport])} onChange={text=>change({...value,[field]:text})} area={['route','local','visa','documents'].includes(field)}/>)}
+    <Delimited label="Источники, по одному URL на строку" values={value.sources} change={sources=>change({...value,sources})} separator="\n"/>
+    <Text label="Дата последней проверки" type="date" value={value.checked??''} onChange={checked=>change({...value,checked:checked||null})}/>
+    <Toggle label="Нужна аренда авто" checked={value.car} change={car=>change({...value,car})}/>
+    <Toggle label="Визы и документы требуют проверки" checked={value.verify_visa} change={verify_visa=>change({...value,verify_visa})}/>
+  </div>;
+}
+function JournalForm({value,change}:{value:Journal;change:(value:Journal)=>void}){
+  return <div className="form-grid">
+    <Text label="Начало поездки" type="date" value={value.start??''} onChange={start=>change({...value,start:start||null})}/>
+    <Text label="Конец поездки" type="date" value={value.end??''} onChange={end=>change({...value,end:end||null})}/>
+    <Text label="Впечатления" value={value.impressions} onChange={impressions=>change({...value,impressions})} area/>
+    <Text label="Понравившиеся места" value={value.places} onChange={places=>change({...value,places})} area/>
+    <Text label="Заметки поездки" value={value.notes} onChange={notes=>change({...value,notes})} area/>
+    <NumberInput label="Оценка поездки" value={value.score} change={score=>change({...value,score})} min={1} max={10}/>
+    <Toggle label="Хотим вернуться" checked={value.return_again} change={return_again=>change({...value,return_again})}/>
+    <Delimited label="Ссылки на фото поездки, по одной на строку" values={value.photos} change={photos=>change({...value,photos})} separator="\n"/>
+  </div>;
+}
+
+function AiDialog({card,close,apply}:{card:Card;close:()=>void;apply:(value:Partial<Card>)=>void}){
+  const [section,setSection]=useState('all');
+  const [month,setMonth]=useState<number|null>(null);
+  const [goal,setGoal]=useState('');
+  const [selected,setSelected]=useState<string[]>([]);
+  const mutation=useMutation({mutationFn:()=>api<{draft:Partial<Card>}>('/ai',json('POST',{name:card.name,country:card.country,departure:card.departure,people:card.people,days:card.days,month,kind:card.types[0]??'',budget:goal,section})),onSuccess:()=>setSelected([])});
+  const proposed=Object.entries(mutation.data?.draft??{});
+  return <Dialog title="Заполнить с помощью ИИ" close={close}><div className="form-grid">
+    <Select label="Раздел" values={{all:'Вся карточка',overview:'Общее описание',seasons:'Сезонность',transport:'Транспорт и документы',attractions:'Достопримечательности',budget:'Бюджет'}} value={section} change={setSection}/>
+    <Field label="Месяц поездки"><select value={month??''} onChange={event=>setMonth(Number(event.target.value)||null)}><option value="">Не выбран</option>{fullMonths.map((value,index)=><option key={value} value={index+1}>{value}</option>)}</select></Field>
+    <Text label="Желаемый бюджет" value={goal} onChange={setGoal}/>
+  </div><button type="button" className="button primary" disabled={!card.name.trim()||mutation.isPending} onClick={()=>mutation.mutate()}><Sparkles size={17}/>{mutation.isPending?'Подготавливаем черновик…':mutation.isSuccess?'Сгенерировать снова':'Сгенерировать'}</button>
+  {!card.name.trim()&&<p className="muted">Укажите название направления в форме.</p>}
+  <ErrorText error={mutation.error}/>
+  {mutation.isSuccess&&<p className="muted">Отметьте изменения, которые хотите перенести в форму. Выбранные поля заменят текущие значения.</p>}
+  <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>setSelected(checked?[...selected,key]:selected.filter(item=>item!==key))}/><pre>{typeof value==='string'?value:JSON.stringify(value,null,2)}</pre></div>)}</div>
+  {proposed.length>0&&<button type="button" className="button primary" disabled={!selected.length} onClick={()=>apply(Object.fromEntries(proposed.filter(([key])=>selected.includes(key))))}>Применить выбранное</button>}</Dialog>;
+}
+
+export default function Editor(){
+  const {id}=useParams();
+  const settings=useQuery({queryKey:['settings'],queryFn:()=>api<Settings>('/settings')});
+  const destination=useQuery({queryKey:['destinations',id],queryFn:()=>api<Destination>(`/destinations/${id}`),enabled:!!id});
+  if (settings.isPending||(id&&destination.isPending)) return <Skeleton/>;
+  if (settings.error||destination.error) return <ErrorText error={settings.error??destination.error}/>;
+  return <EditForm key={id??'new'} initial={destination.data} settings={settings.data}/>;
+}
+
+function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
+  const [card,setCard]=useState<Card>(()=>initial?editCard(initial):blankCard(settings));
+  const [version,setVersion]=useState(initial?.version);
+  const [map,setMap]=useState(false);
+  const [ai,setAi]=useState(false);
+  const [conflict,setConflict]=useState<Destination>();
+  const [conflictError,setConflictError]=useState<unknown>();
+  const [changedFields,setChangedFields]=useState<string[]>([]);
+  const [accepted,setAccepted]=useState<string[]>([]);
+  const [base,setBase]=useState(()=>initial?editCard(initial):blankCard(settings));
+  const navigate=useNavigate();
+  const client=useQueryClient();
+  const aiStatus=useQuery({queryKey:['ai'],queryFn:()=>api<{enabled:boolean}>('/ai')});
+  const update=<K extends keyof Card>(field:K,value:Card[K])=>setCard(current=>({...current,[field]:value}));
+  const text=(key:'name'|'country'|'region'|'city'|'departure'|'summary'|'description'|'why'|'features'|'cover'|'weather'|'season_notes'|'high_season'|'low_season',area=false,type='text')=><Text label={cardLabels[key]} value={card[key]} onChange={value=>update(key,value)} required={key==='name'} area={area} type={type}/>;
+  const mutation=useMutation({
+    mutationFn:()=>api<Destination>(initial?`/destinations/${initial.id}`:'/destinations',json(initial?'PUT':'POST',initial?{...card,version}:card)),
+    onSuccess:async item=>{await client.invalidateQueries({queryKey:['destinations']});navigate(`/destinations/${item.id}`,{state:{notice:'Направление сохранено'}});},
+  });
+  const save=(event:FormEvent)=>{event.preventDefault();mutation.mutate();};
+  const loadConflict=async()=>{
+    try {
+      const current=await api<Destination>(`/destinations/${initial?.id}`);
+      const mine=Object.keys(base).filter(key=>JSON.stringify(base[key as keyof Card])!==JSON.stringify(card[key as keyof Card]));
+      setChangedFields(mine);
+      setAccepted(mine);
+      setConflict(current);
+    } catch(error){setConflictError(error);}
+  };
+  return <><PageTitle title={initial?'Редактировать направление':'Новое направление'} description="Соберите всё, что пригодится для будущей поездки." back={initial?`/destinations/${initial.id}`:'/'}
+    action={aiStatus.data?.enabled&&<button type="button" className="button ghost" onClick={()=>setAi(true)}><Sparkles size={18}/> Заполнить с помощью ИИ</button>}/>
+    <form className="edit-form" onSubmit={save}>
+      <Section title="О направлении" open><div className="form-grid">
+        {text('name')}{text('country')}{text('region')}{text('city')}
+        <Select label="Статус" value={card.status} values={statuses} change={value=>update('status',value as Card['status'])}/>
+        <Select label="Приоритет" value={String(card.priority)} values={{0:'Обычный',1:'Низкий',2:'Средний',3:'Высокий'}} change={value=>update('priority',Number(value))}/>
+        {text('departure')}
+        <NumberInput label="Продолжительность, дней" value={card.days} change={value=>update('days',value??1)} min={1} max={365}/>
+        <NumberInput label="Путешественники" value={card.people} change={value=>update('people',value??1)} min={1} max={100}/>
+        <Delimited label="Типы отдыха через запятую" values={card.types} change={value=>update('types',value)}/>
+        <Delimited label="Теги через запятую" values={card.tags} change={value=>update('tags',value)}/>
+        {text('cover')}{text('summary',true)}{text('description',true)}{text('why',true)}{text('features',true)}
+        <NumberInput label="Широта" value={card.lat} change={value=>update('lat',value)} min={-90} max={90} step="any"/>
+        <NumberInput label="Долгота" value={card.lon} change={value=>update('lon',value)} min={-180} max={180} step="any"/>
+        <button type="button" className="button ghost" onClick={()=>setMap(true)}><MapPin size={17}/> Выбрать на карте</button>
+      </div></Section>
+      <Section title="Сезонность"><div className="form-grid">{text('high_season')}{text('low_season')}{text('season_notes',true)}{text('weather',true)}</div>
+        <div className="season-edit">{card.seasons.map((entry,index)=>{
+          const set=(value:Season)=>update('seasons',card.seasons.map((item,position)=>position===index?value:item));
+          return <div className="season-editor" key={index}><b>{fullMonths[index]}</b>
+            <Select label="Рекомендация" values={quality} value={entry.quality} change={value=>set({...entry,quality:value as Season['quality']})}/>
+            <NumberInput label="Температура, °C" value={entry.temp} min={-90} max={70} change={temp=>set({...entry,temp})}/>
+            <Text label="Осадки" value={entry.rain} onChange={rain=>set({...entry,rain})}/>
+          </div>;
+        })}</div>
+      </Section>
+      <Section title="Бюджет поездки"><p className="muted">Курсы задаются в настройках пространства. За ночь считается количество дней минус один.</p><MoneyRows items={card.budget} change={value=>update('budget',value)}/></Section>
+      <Section title="Достопримечательности"><Collection items={card.attractions} change={value=>update('attractions',value)} blank={blankSpot} label="Место" ordered render={(spot,set)=><>
+        <Text label="Название места" value={spot.name} onChange={name=>set({...spot,name})} required/>
+        <Text label="Фотография" type="url" value={spot.photo} onChange={photo=>set({...spot,photo})}/>
+        <Text label="Описание места" value={spot.description} onChange={description=>set({...spot,description})} area/>
+        <NumberInput label="Широта места" value={spot.lat} change={lat=>set({...spot,lat})} min={-90} max={90} step="any"/>
+        <NumberInput label="Долгота места" value={spot.lon} change={lon=>set({...spot,lon})} min={-180} max={180} step="any"/>
+        <Text label="Стоимость посещения, ₽" value={spot.price??''} type="number" onChange={price=>set({...spot,price:price||null})}/>
+        <Text label="Официальный сайт" value={spot.website} type="url" onChange={website=>set({...spot,website})}/>
+        <Text label="Ссылка на карту" value={spot.map} type="url" onChange={map=>set({...spot,map})}/>
+        <Select label="Приоритет места" values={{low:'Низкий',normal:'Обычный',high:'Высокий'}} value={spot.priority} change={priority=>set({...spot,priority:priority as Spot['priority']})}/>
+        <Toggle label="Место посещено" checked={spot.visited} change={visited=>set({...spot,visited})}/>
+        <Text label="Комментарии к месту" value={spot.notes} onChange={notes=>set({...spot,notes})} area/>
+      </>}/></Section>
+      <Section title="Полезные ссылки"><Collection items={card.links} change={value=>update('links',value)} blank={blankResource} label="Ссылка" render={(item,set)=><>
+        <Text label="Название ссылки" value={item.name} onChange={name=>set({...item,name})} required/>
+        <Text label="URL" type="url" value={item.url} onChange={url=>set({...item,url})} required/>
+        <Select label="Категория ссылки" value={item.category} values={linkTypes} change={category=>set({...item,category:category as Resource['category']})}/>
+        <Text label="Комментарий к ссылке" value={item.notes} onChange={notes=>set({...item,notes})}/>
+      </>}/></Section>
+      <Section title="Транспорт и документы"><TransportForm value={card.transport} change={value=>update('transport',value)}/></Section>
+      <Section title="Журнал и фактические расходы"><JournalForm value={card.journal} change={value=>update('journal',value)}/><h3>Фактические расходы</h3><MoneyRows items={card.budget} change={value=>update('budget',value)} actual/></Section>
+      <ErrorText error={mutation.error??conflictError}/>
+      {mutation.error instanceof ApiError&&mutation.error.status===409&&<button className="button ghost" type="button" onClick={()=>void loadConflict()}>Загрузить актуальную версию</button>}
+      <div className="form-actions"><Link className="button ghost" to={initial?`/destinations/${initial.id}`:'/'}>Отмена</Link><button className="button primary" type="submit" disabled={mutation.isPending}><Save size={18}/>{mutation.isPending?'Сохраняем…':'Сохранить направление'}</button></div>
+    </form>
+    {map&&<Dialog title="Выберите точку на карте" close={()=>setMap(false)}><Suspense fallback={<p>Загружаем карту…</p>}><Coordinates lat={card.lat} lon={card.lon} change={(lat,lon)=>{setCard(value=>({...value,lat,lon}));setMap(false);}}/></Suspense></Dialog>}
+    {ai&&<AiDialog card={card} close={()=>setAi(false)} apply={value=>{setCard(current=>({...current,...value}));setAi(false);}}/>}
+    {conflict&&<Dialog title="Карточка изменилась" close={()=>setConflict(undefined)}><p>Выберите, какие из ваших правок перенести в актуальную версию. Затем проверьте форму и сохраните её.</p>
+      <div className="draft-list">{changedFields.map(key=><div key={key}><Toggle label={cardLabels[key]??key} checked={accepted.includes(key)} change={checked=>setAccepted(values=>checked?[...values,key]:values.filter(value=>value!==key))}/>
+      <pre>{JSON.stringify({['Ваша правка']:card[key as keyof Card],['Сохранено сейчас']:conflict[key as keyof Card]},null,2)}</pre></div>)}</div>
+      <button className="button primary" type="button" onClick={()=>{const latest=editCard(conflict);setCard({...latest,...Object.fromEntries(accepted.map(key=>[key,card[key as keyof Card]]))});setBase(latest);setVersion(conflict.version);setConflict(undefined);mutation.reset();}}>Перенести выбранные правки</button>
+    </Dialog>}
+  </>;
+}
