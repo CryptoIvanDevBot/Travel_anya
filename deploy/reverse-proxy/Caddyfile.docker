@@ -1,0 +1,3 @@
+travel-example.dns.army {
+    reverse_proxy our-next-adventure-web:80
+}

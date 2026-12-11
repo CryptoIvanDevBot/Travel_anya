@@ -1,0 +1,12 @@
+services:
+  web:
+    ports: !reset []
+    networks:
+      travel_proxy:
+        aliases:
+          - our-next-adventure-web
+
+networks:
+  travel_proxy:
+    external: true
+    name: our-next-adventure-proxy
