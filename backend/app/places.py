@@ -19,6 +19,14 @@ countries = {item["code"]: Place(name=item["name"], code=item["code"], lat=item[
 country_names = {item[key].casefold(): countries[item["code"]] for item in country_rows for key in ("name", "english", "code")}
 HEADERS = {"User-Agent": "Our Next Adventure (https://github.com/CryptoIvanDevBot/Travel_anya)"}
 
+# Open-Meteo's settlement search returns several homonyms but omits this peninsula.
+# https://ru.wikipedia.org/wiki/Камчатка
+supplementary_places = (
+    (Place(id="kamchatka-peninsula", name="Камчатка (полуостров)", code="RU", country=countries["RU"].name,
+           admin_areas=["Камчатский край"], lat=57, lon=160),
+     ("камчатка", "камчатка (полуостров)", "полуостров камчатка", "kamchatka peninsula")),
+)
+
 def find_country(name):
     return country_names.get(name.strip().casefold())
 
@@ -55,15 +63,21 @@ def search_cities(query, code):
 def city_options(member: Current, q: Annotated[str, Query(min_length=2, max_length=150)],
                  country: Annotated[list[str] | None, Query(max_length=20)] = None):
     codes = tuple(dict.fromkeys(code for code in country or () if code in countries))
+    query = q.strip()
+    prefix = " ".join(query.casefold().split())
+    local = [place for place, names in supplementary_places
+             if len(prefix) >= 4 and (not codes or place.code in codes) and any(name.startswith(prefix) for name in names)]
     try:
         # Country-specific queries preserve matches that would otherwise fall outside the global result limit.
-        global_results = search_cities(q.strip(), "")
+        global_results = search_cities(query, "")
         found = [place for place in global_results if not codes or place.code in codes]
         if codes and not found:
             for code in codes:
-                found.extend(search_cities(q.strip(), code))
-        return list({place.id: place for place in found}.values())[:80]
+                found.extend(search_cities(query, code))
+        return list({place.id: place for place in [*local, *found]}.values())[:80]
     except (httpx.HTTPError, ValueError, KeyError) as error:
+        if local:
+            return local
         raise HTTPException(503, "Справочник городов временно недоступен. Название можно ввести вручную.") from error
 
 def legacy_places(details, country):

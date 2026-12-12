@@ -348,6 +348,28 @@ def test_same_name_cities_keep_admin_areas_and_coordinates(pair, monkeypatch):
         places.search_cities.cache_clear()
 
 
+def test_kamchatka_peninsula_is_suggested_before_homonyms(pair, monkeypatch):
+    owner, _ = pair
+    homonym = places.Place(id="553818", name="Камчатка", code="RU", country="Россия",
+                           admin_areas=["Коми"], lat=63.71667, lon=58.11667)
+    monkeypatch.setattr(places, "search_cities", lambda query, code: [homonym] if not code else [])
+    response = owner.get(prefix+"/places/cities", params={"q": "Камчатка", "country": "RU"})
+    assert response.status_code == 200
+    peninsula, other = response.json()
+    assert peninsula["name"] == "Камчатка (полуостров)"
+    assert peninsula["code"] == "RU" and peninsula["admin_areas"] == ["Камчатский край"]
+    assert (peninsula["lat"], peninsula["lon"]) == (57, 160)
+    assert other["id"] == homonym.id
+    assert owner.get(prefix+"/places/cities", params={"q": "Камчатка", "country": "BY"}).json() == []
+
+    def offline(query, code):
+        raise ValueError("Provider offline")
+
+    monkeypatch.setattr(places, "search_cities", offline)
+    response = owner.get(prefix+"/places/cities", params={"q": "  Полуостров Камчатка  "})
+    assert response.status_code == 200 and response.json() == [peninsula]
+
+
 def test_empty_card_locations_and_day_based_budget(pair):
     owner, partner = pair
     blank = owner.post(prefix + "/destinations", json={})
