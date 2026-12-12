@@ -202,7 +202,7 @@ def test_openrouter_partial_draft(pair, monkeypatch):
                 "basis": basis, "source": article, "source_date": current, "quote": quote} | extra
     draft = {
         "summary": "Остров с маршрутами по левадам.",
-        "season_notes": ["Некорректный тип"],
+        "season_plan": {"notes": "Конфликт оценок", "high": [6], "low": [6], "sources": [article]},
         "transport": {"local": ["Автобусы", "Такси"], "visa": "Проверьте правила въезда",
                       "sources": [{"url": article + "#transport"}, "https://made-up.example"]},
         "attractions": [{"name": "Пику-ду-Ариейру", "lat": 32.7, "website": "placeholder", "source": article}],
@@ -244,7 +244,7 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     result = owner.post(prefix+"/ai", json={"cities": ["Фуншал"], "days": 10})
     assert result.status_code == 200
     output = result.json()
-    assert output["skipped"] == ["season_notes"]
+    assert output["skipped"] == ["season_plan"]
     assert set(output["draft"]) == {"summary", "attractions", "transport", "budget", "links"}
     assert output["draft"]["transport"]["verify_visa"]
     assert output["draft"]["transport"]["sources"] == [article]
@@ -536,10 +536,45 @@ def test_empty_card_locations_and_day_based_budget(pair):
     assert partner.get(prefix+"/destinations",params={"q":"Порту","country":"Португалия"}).json()["total"] == 1
 
 
+def test_season_plan_requires_cited_articles_and_distinct_months(pair, monkeypatch):
+    owner, _ = pair
+    monkeypatch.setenv("AI_ENABLED", "true")
+    monkeypatch.setenv("AI_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("AI_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setenv("AI_MODEL", "openai/gpt-4o-mini")
+    source = "https://example.org/thailand"
+    plan = {"high": [11,12,1,2,3], "low": [5,6,7,8,9,10], "shoulder": [4],
+            "notes": "На Андаманском побережье зимой море спокойнее, а летом действует муссон.",
+            "sources": [source+"#seasons", "https://example.org/unknown"]}
+
+    def completion(url, payload, headers):
+        assert "Таиланд" in payload["messages"][0]["content"]
+        assert "пляжный" in payload["messages"][0]["content"]
+        assert payload["plugins"][0]["engine"] == "exa"
+        return {"choices":[{"finish_reason":"stop","message":{
+            "content":json.dumps({"season_plan":plan}),
+            "annotations":[{"url_citation":{"url":source,"title":"Сезон на курортах"}}],
+        }}]}
+
+    monkeypatch.setattr(ai, "request_json", completion)
+    payload = {"section":"seasons", "countries":["Таиланд"], "kind":"пляжный"}
+    result = owner.post(prefix+"/ai", json=payload).json()
+    assert result["season_plan"] == {**plan, "sources":[source]}
+    assert result["draft"]["links"][0]["url"] == source
+    plan["sources"] = ["https://example.org/unknown"]
+    result = owner.post(prefix+"/ai", json=payload).json()
+    assert result["draft"] == {} and result["skipped"] == ["season_plan"]
+    assert "season_plan" not in result
+    plan["sources"] = [source]
+    plan["high"].append(5)
+    result = owner.post(prefix+"/ai", json=payload).json()
+    assert result["draft"] == {} and result["skipped"] == ["season_plan"]
+
+
 def test_climate_aggregates_monthly_weather():
     samples = [f"2024-06-{day:02d}" for day in range(1, 31)]
     payload = {"daily": {"time": samples, "temperature_2m_max": [22] * 30, "precipitation_sum": [2] * 30}}
     result = places.monthly_seasons(payload)
     assert len(result) == 12
-    assert result[5].model_dump() == {"quality": "good", "temp": 22, "rain": "60 мм/мес."}
+    assert result[5].model_dump() == {"quality": "unknown", "temp": 22, "rain": "60 мм/мес."}
     assert result[0].quality == "unknown"

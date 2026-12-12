@@ -185,6 +185,7 @@ class Card(Input):
     cities: list[Place] | None = Field(None, max_length=30)
     seasons: list[Season] = Field(default_factory=lambda: [Season() for _ in range(12)], min_length=12, max_length=12)
     climate_place: Place | None = None
+    season_sources: list[Url] = Field(default_factory=list, max_length=8)
     weather: Long = ""
     season_notes: Long = ""
     high_season: Short = ""

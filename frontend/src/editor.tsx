@@ -5,7 +5,7 @@ import {ArrowDown, ArrowUp, ChevronDown, MapPin, Plus, Save, Sparkles, Trash2} f
 import {Dialog, ErrorText, Field, Options, PageTitle, Skeleton} from './common';
 import {ApiError,api,blankCard,categories,editCard,cardPlaces,fullMonths,json,linkTypes,quality,rub,statuses,type Budget,type Card,type Destination,type Journal,type Place,type Resource,type Season,type Settings,type Spot,type Transport} from './data';
 import {Geography,placeKey} from './places';
-import {aiInput,applyDraft,fillDraft,requestClimate,requestCover,type AiResult,type CardDraft,type SuggestedRoute} from './fill';
+import {aiInput,applyDraft,fillDraft,mergeClimate,requestClimate,requestCover,type AiResult,type CardDraft,type SuggestedRoute} from './fill';
 const PlaceMap=lazy(()=>import('./world').then(module=>({default:module.PlaceMap})));
 
 export const cardLabels:Record<string,string> = {
@@ -13,7 +13,7 @@ export const cardLabels:Record<string,string> = {
   description:'Подробное описание',why:'Почему хотим поехать',features:'Особенности и советы',tags:'Теги',types:'Типы отдыха',
   days:'Продолжительность',people:'Путешественники',departure:'Город отправления',status:'Статус',priority:'Приоритет',
   cover:'Обложка',seasons:'Календарь на 12 месяцев',weather:'Комментарий о погоде',season_notes:'Сезонные особенности',
-  high_season:'Высокий сезон',low_season:'Низкий сезон',attractions:'Достопримечательности',links:'Полезные ссылки',
+  high_season:'Высокий сезон',low_season:'Низкий сезон',season_sources:'Источники сезонности',season_plan:'Сезонность',attractions:'Достопримечательности',links:'Полезные ссылки',
   transport:'Транспорт и документы',journal:'Журнал поездки',budget:'Бюджет',rating:'Оценка',text:'Текст комментария',
 };
 
@@ -119,7 +119,9 @@ function JournalForm({value,change}:{value:Journal;change:(value:Journal)=>void}
   </div>;
 }
 
-const draftEntries=(draft:CardDraft['draft'])=>Object.entries(draft).filter(([key,value])=>!['cover_credit','climate_place','budget','routes'].includes(key)&&value!==undefined);
+const draftEntries=(draft:CardDraft['draft'])=>Object.entries(draft).filter(([key,value])=>
+  !['cover_credit','climate_place','budget','routes','season_sources'].includes(key)&&
+  !(draft.season_sources?.length&&['high_season','low_season','season_notes'].includes(key))&&value!==undefined);
 const draftKeys=(draft:CardDraft['draft'])=>[...draftEntries(draft).map(([key])=>key),...(draft.budget??[]).map(entry=>`budget:${entry.category}`)];
 
 function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initialSection:string;climateKey:string;close:()=>void;apply:(value:Partial<Card>,climatePeriod?:string)=>void}){
@@ -130,7 +132,7 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
   const [route,setRoute]=useState<SuggestedRoute|null>(null);
   const [selected,setSelected]=useState<string[]>([]);
   const hasPlaces=cardPlaces(card).length>0;
-  const webSearch=['all','transport','attractions','budget'].includes(section);
+  const webSearch=['all','transport','attractions','budget','seasons'].includes(section);
   const photoAndWeather=section==='public';
   const canSuggestRoute=section==='all'&&card.countries.length===1&&!card.cities.length;
   const routes=useMutation({
@@ -149,6 +151,7 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
   const missing=mutation.data?.missing_budget??[];
   const selectable=draftKeys(mutation.data?.draft??{});
   const climate=mutation.data?.climate;
+  const seasonDraft=mutation.data?.draft;
   const toggle=(key:string,checked:boolean)=>setSelected(current=>checked?[...current,key]:current.filter(item=>item!==key));
   const useDraft=()=>{
     const fields:Partial<Card>=Object.fromEntries(proposed.filter(([key])=>selected.includes(key)));
@@ -162,6 +165,12 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
       fields.cover_override=true;
     }
     if(fields.seasons&&climate) fields.climate_place=climate.place;
+    if(fields.seasons&&seasonDraft?.season_sources?.length){
+      fields.high_season=seasonDraft.high_season;
+      fields.low_season=seasonDraft.low_season;
+      fields.season_notes=seasonDraft.season_notes;
+      fields.season_sources=seasonDraft.season_sources;
+    }
     apply(fields,fields.seasons?climate?.period:undefined);
   };
   const title=photoAndWeather?'Заполнить фото и погоду':section==='all'?'Заполнить карточку':'Заполнить с помощью ИИ';
@@ -185,7 +194,8 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
   {webSearch&&<p className="muted">Для этого раздела OpenRouter ищет статьи. Стоимость поиска входит в списание с баланса.</p>}
   <ErrorText error={mutation.error}/>
   {mutation.data?.warnings?.map(warning=><p key={warning} className="message warning" role="status">{warning}</p>)}
-  {skipped.length>0&&<p className="message warning" role="status">Пропущенные поля из-за неверного формата: {skipped.map(key=>cardLabels[key]??key).join(', ')}.</p>}
+  {skipped.includes('season_plan')&&<p className="message warning" role="status">Не удалось определить сезонность по найденным статьям.</p>}
+  {skipped.some(key=>key!=='season_plan')&&<p className="message warning" role="status">Пропущенные поля из-за неверного формата: {skipped.filter(key=>key!=='season_plan').map(key=>cardLabels[key]??key).join(', ')}.</p>}
   {!!selectable.length&&<button className="button ghost" type="button" onClick={()=>setSelected(current=>{
     const checkedEstimates=current.filter(key=>key.startsWith('estimate:'));
     return selectable.every(key=>current.includes(key))?checkedEstimates:[...selectable,...checkedEstimates];
@@ -194,9 +204,13 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
     {key==='cover'&&typeof value==='string'?<img src={value} alt="Предложенная обложка" loading="lazy"/>
       :key==='links'?<ul className="resource-list">{(value as Resource[]).map(link=><li key={link.url}><a href={link.url} target="_blank" rel="noreferrer">{link.name}</a></li>)}</ul>
       :key==='cities'?<p>{(value as Place[]).map(place=>place.name).join(' → ')}</p>
-      :key==='seasons'&&climate?<details><summary>{climate.place.name} · Open-Meteo · {climate.period}</summary>
+      :key==='seasons'?<>{seasonDraft?.season_sources?.length&&<>
+        {seasonDraft.high_season&&<p>Высокий сезон · {seasonDraft.high_season}</p>}
+        {seasonDraft.low_season&&<p>Низкий сезон · {seasonDraft.low_season}</p>}
+        <p>{seasonDraft.season_notes}</p>
+      </>}<details><summary>{climate?`${climate.place.name} · Open-Meteo · ${climate.period}`:'Месяцы и рекомендации'}</summary>
         <ul className="resource-list">{(value as Season[]).map((entry,index)=><li key={index}><b>{fullMonths[index]}</b> · {quality[entry.quality]}{entry.temp!==null&&` · ${entry.temp} °C`}{entry.rain&&` · ${entry.rain}`}</li>)}</ul>
-      </details>
+      </details></>
       :<pre>{typeof value==='string'?value:JSON.stringify(value,null,2)}</pre>}
     {key==='transport'&&!(value as Transport).sources.length&&<p className="muted">Проверьте транспорт перед поездкой. Источники для этого раздела не подтверждены.</p>}
   </div>)}</div>
@@ -256,7 +270,7 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
   const climatePlace=weatherPlaces.length===1?weatherPlaces[0]:weatherPlaces.find(place=>placeKey(place)===climateKey);
   const pickClimate=useMutation({
     mutationFn:requestClimate,
-    onSuccess:(data,place)=>{setCard(current=>applyDraft(current,{seasons:data.seasons,climate_place:place}));setClimatePeriod(data.period);},
+    onSuccess:(data,place)=>{setCard(current=>({...current,seasons:mergeClimate(current.seasons,data.seasons),climate_place:place}));setClimatePeriod(data.period);},
   });
   const pickCover=useMutation({
     mutationFn:(place:Place)=>requestCover(place,!card.cities.length,[...new Set([...seenCovers,...(card.cover.startsWith('http')?[card.cover]:[])])]),
@@ -315,7 +329,8 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
           {weatherPlaces.length>1&&<Field label="Место для календаря"><select value={climateKey} onChange={event=>setClimateKey(event.target.value)}><option value="">Выберите место</option>{weatherPlaces.map(place=><option key={placeKey(place)} value={placeKey(place)}>{place.name}</option>)}</select></Field>}
           <button type="button" className="button ghost" disabled={!climatePlace||pickClimate.isPending} onClick={()=>climatePlace&&pickClimate.mutate(climatePlace)}>{pickClimate.isPending?'Загружаем…':'Заполнить месяцы по климату'}</button>
         </div>
-        {card.climate_place&&<p className="muted">{card.climate_place.name} · Open-Meteo{climatePeriod&&` · ${climatePeriod}`}. Рекомендации рассчитаны по температуре и осадкам.</p>}
+        {card.climate_place&&<p className="muted">Температура и осадки · {card.climate_place.name} · Open-Meteo{climatePeriod&&` · ${climatePeriod}`}</p>}
+        {!!card.season_sources?.length&&<div className="external-links">{card.season_sources.map((url,index)=><a key={url} href={url} target="_blank" rel="noreferrer">Источник сезонности {index+1}</a>)}</div>}
         <ErrorText error={pickClimate.error}/>
         <div className="season-edit">{card.seasons.map((entry,index)=>{
           const set=(value:Season)=>update('seasons',card.seasons.map((item,position)=>position===index?value:item));

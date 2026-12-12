@@ -28,7 +28,7 @@ export type Card = {
   countries:Place[]; cities:Place[];
   summary:string; description:string; why:string; features:string; tags:string[]; types:string[];
   days:number|null; people:number; departure:string; status:Status; priority:number; cover:string;cover_credit:Credit|null;cover_override:boolean;
-  seasons:Season[]; weather:string; season_notes:string; high_season:string; low_season:string;climate_place:Place|null;
+  seasons:Season[]; weather:string; season_notes:string; high_season:string; low_season:string;climate_place:Place|null;season_sources?:string[];
   attractions:Spot[]; links:Resource[]; transport:Transport; journal:Journal; budget:Budget[];
 };
 export type Totals = {min:string; max:string; mean:string; person:string; day:string|null; missing:string[]; missing_days:boolean; person_min:string;person_max:string; categories:Partial<Record<keyof typeof categories,string>>;person_categories:Partial<Record<keyof typeof categories,string>>};
@@ -48,7 +48,7 @@ export function blankCard(settings?:Settings):Card {
     name:'',country:'',region:'',city:'',lat:null,lon:null,summary:'',description:'',why:'',features:'',tags:[],types:[],
     countries:[],cities:[],days:null,people:settings?.people ?? 2,departure:settings?.departure ?? 'Москва',status:'idea',priority:0,cover:'',cover_credit:null,cover_override:false,
     seasons:Array.from({length:12},()=>({quality:'unknown',temp:null,rain:''})),
-    weather:'',season_notes:'',high_season:'',low_season:'',climate_place:null,attractions:[],links:[],
+    weather:'',season_notes:'',high_season:'',low_season:'',climate_place:null,season_sources:[],attractions:[],links:[],
     transport:{route:'',airports:'',local:'',car:false,travel_time:'',visa:'',documents:'',sources:[],checked:null,verify_visa:false},
     journal:{start:null,end:null,impressions:'',places:'',notes:'',score:null,return_again:false,photos:[]},budget:[],
   };

@@ -2057,6 +2057,15 @@
               }
             ]
           },
+          "season_sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Season Sources"
+          },
           "weather": {
             "type": "string",
             "maxLength": 12000,
@@ -2368,6 +2377,15 @@
                 "type": "null"
               }
             ]
+          },
+          "season_sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Season Sources"
           },
           "weather": {
             "type": "string",

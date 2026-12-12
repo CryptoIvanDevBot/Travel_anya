@@ -6,7 +6,7 @@ import {Dialog, Empty, ErrorText, Field, PageTitle, Skeleton, StatusChip} from '
 import {CardImage, FavoriteButton} from './library';
 import {actualLabel,api,budgetLabel,cardPlaces,categories,countriesFor,criteria,date,fullMonths,hasBudget,json,linkTypes,months,quality,rub,seasonLabel,tripDate,type Comment,type Destination,type HistoryEvent,type Totals,type User,type Vote} from './data';
 import {cardLabels} from './editor';
-import {calendarSeason,findSpotPhotos} from './fill';
+import {findSpotPhotos} from './fill';
 
 const DetailMap=lazy(()=>import('./world').then(module=>({default:module.DetailMap})));
 const actions:Record<string,string>={created:'добавил(а) направление',edited:'изменил(а) карточку',deleted:'переместил(а) в корзину',restored:'восстановил(а) карточку',rated:'поставил(а) оценку',commented:'оставил(а) комментарий',comment_edited:'изменил(а) комментарий',photos:'обновил(а) фотографии',imported:'импортировал(а) направление'};
@@ -45,15 +45,15 @@ function Overview({item,user}:{item:Destination;user:User}){
   const photos=useQuery({queryKey:['spot-photos',item.id,item.version,country],
     queryFn:()=>findSpotPhotos(item.attractions,country),enabled:item.attractions.some(spot=>spot.name&&!spot.photo),staleTime:86400000});
   const spots=item.attractions.map(spot=>!spot.photo&&photos.data&&Object.prototype.hasOwnProperty.call(photos.data,spot.name)?{...spot,...photos.data[spot.name]}:spot);
-  const seasons=(item.climate_place?calendarSeason(item.seasons):undefined)??item;
   return <div className="detail-sections">
     <Section title="О направлении"><p className="long-text">{item.summary||'Описание пока не добавлено.'}</p>
       {item.why&&<><h3>Почему хотим поехать</h3><p className="long-text">{item.why}</p></>}{item.features&&<><h3>Особенности</h3><p className="long-text">{item.features}</p></>}
       <div className="pill-row">{item.types.map((tag,index)=><span className="pill" key={index}>{tag}</span>)}</div>
     </Section>
     <Section title="Когда ехать"><div className="month-grid">{item.seasons.map((entry,index)=><div className={`quality-${entry.quality}`} key={index} aria-label={`${fullMonths[index]}: ${quality[entry.quality]}`} title={`${quality[entry.quality]}${entry.rain?` · Осадки: ${entry.rain}`:''}`}><b>{months[index]}</b><span>{entry.temp!==null?`${entry.temp}°`:'—'}</span><small>{entry.rain}</small></div>)}</div>
-      {(seasons.high_season||seasons.low_season)&&<p>{seasons.high_season&&`Высокий сезон · ${seasons.high_season}`}{seasons.high_season&&seasons.low_season&&' / '}{seasons.low_season&&`Низкий сезон · ${seasons.low_season}`}</p>}
-      <p className="long-text muted">{seasons.season_notes||'Температура и осадки отражают приблизительные климатические условия.'}</p>
+      {(item.high_season||item.low_season)&&<p>{item.high_season&&`Высокий сезон · ${item.high_season}`}{item.high_season&&item.low_season&&' / '}{item.low_season&&`Низкий сезон · ${item.low_season}`}</p>}
+      <p className="long-text muted">{item.season_notes||'Температура и осадки отражают приблизительные климатические условия.'}</p>
+      {!!item.season_sources?.length&&<div className="external-links">{item.season_sources.map((url,index)=><Ext key={url} url={url}>Источник сезонности {index+1}</Ext>)}</div>}
     </Section>
     {cardPlaces(item).some(place=>place.lat!==null)||(cardPlaces(item).length===0&&item.lat!==null)?<Section title="Места на карте"><Suspense fallback={<p>Загружаем карту…</p>}><DetailMap item={item}/></Suspense></Section>:null}
     <Section title="Что посмотреть">{spots.length?<div className="spot-list">{spots.map((spot,index)=><article key={index}>

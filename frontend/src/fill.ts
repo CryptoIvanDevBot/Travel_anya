@@ -2,7 +2,8 @@ import {api,blankCard,cardPlaces,countriesFor,fullMonths,json,type Budget,type C
 import {placeKey} from './places';
 
 export type SuggestedRoute={title:string;cities:string[];days:number;description:string};
-export type AiResult={draft:Partial<Card>&{routes?:SuggestedRoute[]};skipped?:string[];missing_budget?:Budget['category'][];budget_estimates?:Budget[]};
+type SeasonPlan={high:number[];low:number[];shoulder:number[];notes:string;sources:string[]};
+export type AiResult={draft:Partial<Card>&{routes?:SuggestedRoute[]};skipped?:string[];missing_budget?:Budget['category'][];budget_estimates?:Budget[];season_plan?:SeasonPlan};
 export type CardDraft=AiResult&{climate?:{place:Place;period:string};warnings?:string[];aiStatus?:number;aiFailed?:boolean};
 
 export function requestCover(place:Place,countryOnly:boolean,exclude:string[]=[]){
@@ -15,15 +16,16 @@ export function requestClimate(place:Place){
   return api<{seasons:Season[];period:string}>('/places/climate',json('POST',place));
 }
 
-export function calendarSeason(seasons:Season[]):Pick<Card,'high_season'|'low_season'|'season_notes'>|undefined {
-  const labels=(value:Season['quality'])=>seasons.flatMap((entry,index)=>entry.quality===value?[fullMonths[index]]:[]).join(', ');
-  const high_season=labels('good'), low_season=labels('bad'), moderate=labels('okay');
-  if(!high_season&&!low_season&&!moderate) return undefined;
-  return {high_season,low_season,season_notes:[
-    high_season&&`Подходящие по климату месяцы — ${high_season.toLocaleLowerCase('ru')}.`,
-    moderate&&`Допустимые по климату месяцы — ${moderate.toLocaleLowerCase('ru')}.`,
-    low_season&&`Неблагоприятные по климату месяцы — ${low_season.toLocaleLowerCase('ru')}.`,
-  ].filter(Boolean).join(' ')};
+export function mergeClimate(calendar:Season[],weather?:Season[],plan?:SeasonPlan):Season[] {
+  const grades=new Map<number,Season['quality']>();
+  plan?.high.forEach(month=>grades.set(month,'good'));
+  plan?.low.forEach(month=>grades.set(month,'bad'));
+  plan?.shoulder.forEach(month=>grades.set(month,'okay'));
+  return calendar.map((current,index)=>({
+    temp:weather?.[index]?.temp??(weather?null:current.temp),
+    rain:weather?.[index]?.rain??(weather?'':current.rain),
+    quality:plan?grades.get(index+1)??'unknown':current.quality,
+  }));
 }
 
 export function newArticleLinks(current:Resource[],articles:Resource[]){
@@ -111,13 +113,16 @@ export async function fillDraft(card:Card,section:string,climateKey='',options:{
   const result=aiReply.status==='fulfilled'&&aiReply.value?aiReply.value:{draft:{}};
   const photo=photoReply.status==='fulfilled'?photoReply.value:null;
   const weather=weatherReply.status==='fulfilled'?weatherReply.value:null;
-  const calendar=weather?.seasons??card.seasons;
+  const plan=result.season_plan;
+  const months=(numbers:number[])=>fullMonths.filter((_,index)=>numbers.includes(index+1)).join(', ');
   return {
     ...result,warnings,
     aiStatus:aiReply.status==='rejected'?aiReply.reason?.status:undefined,
     aiFailed:aiReply.status==='rejected',
-    draft:{...await enrich(result),...photo,...calendarSeason(calendar),
-      ...(weather?{seasons:weather.seasons,climate_place:weatherPlace}:{}),
+    draft:{...await enrich(result),...photo,
+      ...(weather?{climate_place:weatherPlace}:{}),
+      ...(weather||plan?{seasons:mergeClimate(card.seasons,weather?.seasons,plan)}:{}),
+      ...(plan?{high_season:months(plan.high),low_season:months(plan.low),season_notes:plan.notes,season_sources:plan.sources}:{}),
       ...(chosen?{cities,days:duration}:{})},
     climate:weather?{place:weatherPlace,period:weather.period}:undefined,
   };
@@ -126,9 +131,7 @@ export async function fillDraft(card:Card,section:string,climateKey='',options:{
 export function applyDraft(card:Card,value:Partial<Card>):Card {
   const budget=value.budget?[...value.budget,...card.budget.filter(entry=>entry.actual||!value.budget?.some(draft=>draft.category===entry.category))]:card.budget;
   const links=value.links?[...card.links,...newArticleLinks(card.links,value.links)]:card.links;
-  const seasonChanged=value.seasons||value.high_season!==undefined||value.low_season!==undefined||value.season_notes!==undefined;
-  return {...card,...value,...(seasonChanged?calendarSeason(value.seasons??card.seasons):{}),
-    ...(value.cover?{cover_override:true}:{}),links,budget};
+  return {...card,...value,...(value.cover?{cover_override:true}:{}),links,budget};
 }
 
 export function isLocationOnly(item:Destination){
@@ -140,6 +143,7 @@ export function isLocationOnly(item:Destination){
   return (Object.keys(base) as (keyof Card)[]).every(key=>{
     if(geographic.has(key)) return true;
     if(key==='seasons') return item.seasons.every(entry=>entry.quality==='unknown'&&entry.temp===null&&!entry.rain);
+    if(key==='season_sources') return !item.season_sources?.length;
     if(key==='journal'||key==='transport'){
       const current=item[key]??{};
       return Object.values(current).every(value=>Array.isArray(value)?!value.length:!value);

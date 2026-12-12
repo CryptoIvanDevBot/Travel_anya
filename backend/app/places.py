@@ -112,10 +112,7 @@ def monthly_seasons(payload):
         temperatures = [temp for readings in years for temp, _ in readings]
         temperature = round(sum(temperatures) / len(temperatures))
         precipitation = round(sum(rain for readings in years for _, rain in readings) / len(years))
-        quality = "bad" if temperature < 0 or temperature > 35 or precipitation >= 220 else "okay"
-        if 16 <= temperature <= 28 and precipitation <= 100:
-            quality = "good"
-        result.append(Season(quality=quality, temp=temperature, rain=f"{precipitation} мм/мес."))
+        result.append(Season(temp=temperature, rain=f"{precipitation} мм/мес."))
     return result
 
 @lru_cache(maxsize=128)
