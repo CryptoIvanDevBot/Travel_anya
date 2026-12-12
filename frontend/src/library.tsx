@@ -36,9 +36,10 @@ export function FavoriteButton({item}:{item:Destination}){
   return <><button className={`favorite-button ${item.favorite?'hearted':''}`} disabled={mutation.isPending} aria-pressed={item.favorite} aria-label={item.favorite?'Убрать из избранного':'В избранное'} onClick={()=>mutation.mutate()}><Heart size={19} fill={item.favorite?'currentColor':'none'}/></button>{mutation.isError&&<span className="photo-error" role="alert">{mutation.error.message}</span>}</>;
 }
 
-export function CardImage({item,className=''}:{item:Destination;className?:string}){
+export function CardImage({item,className='',fullSize=false}:{item:Destination;className?:string;fullSize?:boolean}){
   const [failed,setFailed]=useState('');
-  return <div className={`card-image ${className}`}>{item.image&&failed!==item.image?<img src={item.image} alt={item.title} loading="lazy" onError={()=>setFailed(item.image)}/>:<Mountain size={42} strokeWidth={1.2} aria-hidden="true"/>}</div>;
+  const source=(fullSize&&item.photos.find(photo=>photo.thumb===item.image)?.url)||item.image;
+  return <div className={`card-image ${className}`}>{source&&failed!==source?<img src={source} alt={item.title} loading={fullSize?'eager':'lazy'} onError={()=>setFailed(source)}/>:<Mountain size={42} strokeWidth={1.2} aria-hidden="true"/>}</div>;
 }
 
 export function DestinationCard({item,selected,toggle,trash=false}:{item:Destination;selected:boolean;toggle:()=>void;trash?:boolean}){

@@ -162,7 +162,7 @@ export default function Detail({user}:{user:User}){
   return <>
     <PageTitle title={item.title} description={countriesFor(item).filter(place=>place!==item.title).join(', ')} back="/" action={<div className="title-actions"><Link className="button primary" to={`/destinations/${id}/edit`}><Pencil size={17}/> Редактировать</Link><button className="button ghost danger" aria-label="Переместить в корзину" onClick={()=>setConfirm(true)}><Trash2 size={17}/></button></div>}/>
     <ErrorText error={result.error}/>{location.state?.notice&&<p className="message success" role="status">{location.state.notice}</p>}
-    <div className="detail-hero"><CardImage item={item}/><StatusChip value={item.status}/><FavoriteButton item={item}/></div>
+    <div className="detail-hero"><CardImage item={item} fullSize/><StatusChip value={item.status}/><FavoriteButton item={item}/></div>
     <div className="detail-facts"><span><CalendarDays size={18}/>{seasonLabel(item)}</span><span><Users size={18}/>{item.people} чел.{item.days!==null&&` · ${item.days} дн.`}</span><span><Wallet size={18}/>{budgetLabel(item)}</span><span><MapPin size={18}/>{item.departure}</span></div>
     {item.cover_credit&&item.image===item.cover&&<p className="muted detail-credit"><Ext url={item.cover_credit.source}>{item.cover_credit.author||'Wikimedia Commons'}</Ext>{item.cover_credit.license_url?<Ext url={item.cover_credit.license_url}>{item.cover_credit.license}</Ext>:item.cover_credit.license}</p>}
     <p className="muted detail-credit">{item.author} · создано {date(item.created)} · изменено {date(item.updated)}</p>
