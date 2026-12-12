@@ -93,7 +93,7 @@ fieldset{border:0;padding:0;min-width:0}
 .destination-card:hover{box-shadow:0 8px 19px #26362b12}
 .card-media,.detail-hero{position:relative}
 .card-image{position:relative;display:grid;place-items:center;background:linear-gradient(145deg,#e1e9d9,#eae0cb);color:#68836c;width:100%;height:184px;overflow:hidden}
-.card-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center}
+.card-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}
 .status{display:inline-flex;align-items:center;gap:6px;border-radius:25px;min-height:24px;padding:3px 8px;font-size:10px;line-height:1.2;font-weight:850;width:max-content;max-width:100%;color:#565d55;background:#eceee7;white-space:nowrap}
 .status i{display:block;background:currentColor;border-radius:50%;width:6px;height:6px;flex-shrink:0}
 .status-wanted{color:#644783;background:#f1e8f7}.status-priority{color:#87452e;background:#fae3d6}.status-planning{color:#3f654a;background:#e5efd9}.status-booked{color:#35657a;background:#e0edf3}.status-visited{color:#23613f;background:#dceee0}.status-later{color:#75552f;background:#f5ebd7}
@@ -211,8 +211,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:210px;
 .paginator{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
 .photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:11px 0}
 .photo-grid img,.cover-preview img{width:100%;height:145px;border-radius:8px}
-.photo-grid img{object-fit:cover}
-.cover-preview img{object-fit:contain;object-position:center;background:#e8ebe2}
+.photo-grid img,.cover-preview img{object-fit:cover;object-position:center}
 .photo-open{width:100%}
 .photo-controls{display:flex;flex-wrap:wrap;align-items:center;gap:3px;margin-top:5px}
 .zoom-image{max-height:65dvh;margin:0 auto;object-fit:contain}
@@ -231,7 +230,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:210px;
 .activity summary{cursor:pointer;color:var(--deep)}
 .map-panel{padding:12px}.map-frame{height:clamp(300px,56vh,660px);border-radius:12px;isolation:isolate;background:#e6ece2}.map-frame.picker{height:min(53vh,460px)}
 .map-pin span{display:block;width:21px;height:21px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid white;box-shadow:0 2px 4px #172f2355}
-.map-popup{width:175px}.map-popup img{width:100%;height:85px;object-fit:contain;object-position:center;background:#e8ebe2;border-radius:6px}.map-popup h3{margin:5px 0}.map-popup p{margin:6px 0}
+.map-popup{width:175px}.map-popup img{width:100%;height:85px;object-fit:cover;object-position:center;border-radius:6px}.map-popup h3{margin:5px 0}.map-popup p{margin:6px 0}
 .marker-cluster-small,.marker-cluster-medium,.marker-cluster-large{background:#56755d55}.marker-cluster-small div,.marker-cluster-medium div,.marker-cluster-large div{background:#42694c;color:white;font-weight:800}
 .season-table{padding:9px}.season-table table{width:100%;border-collapse:separate;border-spacing:3px;table-layout:fixed;font-size:11px;text-align:center}
 .season-table thead th:first-child,.season-table tbody th{width:18%;text-align:left;font-size:12px;overflow-wrap:anywhere}
