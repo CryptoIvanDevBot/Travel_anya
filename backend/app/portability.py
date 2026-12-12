@@ -55,13 +55,13 @@ def export(kind: str, member: Current, db: Db):
             out.writerow(["Направление", "Страна", "Статус", "Дней", "Общий бюджет (RUB)"])
             for item in cards:
                 amount = item["totals"]["mean"] if not item["totals"]["missing"] and any(not entry["actual"] for entry in item["budget"]) else ""
-                out.writerow(map(csv_value, [item["name"], item["country"], item["status"], item["days"], amount]))
+                out.writerow(map(csv_value, [item["title"], ", ".join(place["name"] for place in item["countries"]), item["status"], item["days"], amount]))
         else:
             out.writerow(["Направление", "Категория", "Минимум", "Максимум", "Валюта", "Единица", "Факт", "Комментарий", "Источник", "Дата"])
             for item in cards:
                 for entry in item["budget"]:
                     values = [entry[key] for key in ("category","minimum","maximum","currency","unit","actual","notes","source","checked")]
-                    out.writerow(map(csv_value, [item["name"], *values]))
+                    out.writerow(map(csv_value, [item["title"], *values]))
         return attachment("\ufeff" + buffer.getvalue(), "text/csv", f"{kind}.csv")
     temp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
     path = Path(temp.name)
@@ -77,7 +77,7 @@ def export(kind: str, member: Current, db: Db):
                     entries.extend(page)
                     if len(page) < 100:
                         break
-                activity.append({"destination": card["id"], "name": card["name"], "ratings": card["ratings"],
+                activity.append({"destination": card["id"], "name": card["title"], "ratings": card["ratings"],
                                  "comments": entries, "favorite": card["favorite"]})
             events = []
             for offset in range(0, 1_000_000, 60):

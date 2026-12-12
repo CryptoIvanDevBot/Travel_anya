@@ -2,7 +2,7 @@ import {lazy,Suspense,useEffect,useRef,useState,type FormEvent} from 'react';
 import {createRoot} from 'react-dom/client';
 import {QueryClient,QueryClientProvider,useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {BrowserRouter,Link,NavLink,Navigate,Route,Routes,useLocation,useNavigate} from 'react-router-dom';
-import {ArrowRight, BookOpen, CalendarDays, ChevronDown, Compass, GitCompareArrows, Heart, History as HistoryIcon, LogOut, Map, Menu, Plus, Settings as SettingsIcon, Trash2, WifiOff} from 'lucide-react';
+import {ArrowRight, BookOpen, CalendarDays, ChevronDown, Compass, GitCompareArrows, History as HistoryIcon, LogOut, Map, Menu, Plus, Settings as SettingsIcon, Trash2, WifiOff} from 'lucide-react';
 import {Avatar,Brand,ErrorText,Field,PageTitle,Skeleton} from './common';
 import {ApiError,api,json,useLive,useStored,type User} from './data';
 import {Library} from './library';
@@ -59,7 +59,7 @@ function Login(){
 
 const navigation=[
   {to:'/',title:'Направления',icon:Compass},{to:'/map',title:'Карта мира',icon:Map},{to:'/calendar',title:'Сезонность',icon:CalendarDays},
-  {to:'/compare',title:'Сравнение',icon:GitCompareArrows},{to:'/favorites',title:'Избранное',icon:Heart},{to:'/journal',title:'Журнал поездок',icon:BookOpen},
+  {to:'/compare',title:'Сравнение',icon:GitCompareArrows},{to:'/journal',title:'Журнал поездок',icon:BookOpen},
 ];
 const manage=[{to:'/history',title:'История изменений',icon:HistoryIcon},{to:'/trash',title:'Корзина',icon:Trash2},{to:'/settings',title:'Настройки',icon:SettingsIcon}];
 
@@ -89,13 +89,13 @@ function Workspace({user}:{user:User}){
       <Link to="/settings" className="sidebar-profile"><Avatar user={user}/><span><b>{user.name}</b><small>{user.workspace}</small></span><ChevronDown size={16}/></Link>
     </aside>
     <div className="workspace-main"><header className="mobile-header"><Brand/><button className="icon-btn" aria-label="Открыть меню" aria-expanded={profile} onClick={()=>setProfile(!profile)}><Avatar user={user} size={34}/></button></header>
-      {profile&&<div className="mobile-menu panel"><nav aria-label="Дополнительное меню">{activeLinks([navigation[2],navigation[3],navigation[5],...manage])}</nav><button className="button ghost" onClick={()=>logout.mutate()}><LogOut size={17}/> Выйти</button></div>}
+      {profile&&<div className="mobile-menu panel"><nav aria-label="Дополнительное меню">{activeLinks([navigation[2],navigation[3],navigation[4],...manage])}</nav><button className="button ghost" onClick={()=>logout.mutate()}><LogOut size={17}/> Выйти</button></div>}
       <main className="workspace-content">
         {offline&&<p className="message warning" role="status"><WifiOff size={17}/> Нет подключения к интернету. Сохранение доступно после восстановления связи.</p>}
         {message&&<p className="floating-notice" role="status">{message}</p>}
         <Suspense fallback={<Skeleton/>}><Routes>
           <Route path="/" element={<Library user={user} selection={selected} toggle={toggle}/>}/>
-          <Route path="/favorites" element={<Library key="favorites" user={user} selection={selected} toggle={toggle} mode="favorites"/>}/>
+          <Route path="/favorites" element={<Navigate to="/" replace/>}/>
           <Route path="/journal" element={<Library key="journal" user={user} selection={selected} toggle={toggle} mode="journal"/>}/>
           <Route path="/trash" element={<Library key="trash" user={user} selection={selected} toggle={toggle} mode="trash"/>}/>
           <Route path="/destinations/new" element={<Editor/>}/>
@@ -114,7 +114,7 @@ function Workspace({user}:{user:User}){
     <nav className="bottom-nav" aria-label="Мобильная навигация">
       <NavLink to="/" end><Compass size={21}/><span>Направления</span></NavLink><NavLink to="/map"><Map size={21}/><span>Карта</span></NavLink>
       <Link className="bottom-add" to="/destinations/new"><span><Plus size={23}/></span><small>Добавить</small></Link>
-      <NavLink to="/favorites"><Heart size={21}/><span>Избранное</span></NavLink>
+      <NavLink to="/compare"><GitCompareArrows size={21}/><span>Сравнение</span></NavLink>
       <button aria-expanded={profile} onClick={()=>setProfile(!profile)}><Menu size={21}/><span>Ещё</span></button>
     </nav>
   </div>;

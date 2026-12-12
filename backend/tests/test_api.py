@@ -19,7 +19,7 @@ os.environ.setdefault("APP_ORIGIN", "http://127.0.0.1:18082")
 os.environ.setdefault("APP_SECRET", secrets.token_hex(48))
 os.environ.setdefault("SETUP_TOKEN", secrets.token_hex(32))
 
-from app import ai, media
+from app import ai, media, places
 from app.auth import hasher, origin, refresh_cookie, setup_token
 from app.db import Session
 from app.main import app
@@ -89,8 +89,8 @@ def test_card_budget_filters_and_workspace_isolation(pair):
     assert data["actual_totals"]["mean"]=="50.00"
     path=f"{prefix}/destinations/{data['id']}"
     assert partner.get(path).status_code==200
-    assert partner.get(prefix+"/destinations",params={"q":"храмы","maximum":500,"minimum":400}).json()["total"]==1
-    assert partner.get(prefix+"/destinations",params={"maximum":300}).json()["total"]==0
+    assert partner.get(prefix+"/destinations",params={"q":"храмы","maximum":250,"minimum":200}).json()["total"]==1
+    assert partner.get(prefix+"/destinations",params={"maximum":200}).json()["total"]==0
     assert owner.put(path,json={**card,"version":1,"name":"Киото"}).status_code==200
     assert partner.put(path,json={**card,"version":1}).status_code==409
     vote={"desire":9,"appeal":8,"affordability":6,"logistics":7}
@@ -146,17 +146,17 @@ def test_ai_preview_disabled_mock_and_errors(pair,monkeypatch):
     class Mock:
         available=True
         def generate(self,prompt):
-            assert "Мадейра" in prompt
+            assert "Фуншал" in prompt
             return json.dumps({"summary":"Справочный черновик","transport":{"visa":"Проверить","sources":["https://source.example"]}})
     monkeypatch.setattr(ai,"provider",Mock)
-    result=owner.post(prefix+"/ai",json={"name":"Мадейра"}).json()["draft"]
-    assert result["transport"]["verify_visa"]
-    assert result["transport"]["sources"]==[]
+    request = {"cities": ["Фуншал"], "section": "overview"}
+    result=owner.post(prefix+"/ai",json=request).json()["draft"]
+    assert result == {"summary": "Справочный черновик"}
     assert owner.get(prefix+"/destinations").json()["total"]==0
     monkeypatch.setattr(Mock,"generate",lambda *_:"invalid JSON")
-    assert owner.post(prefix+"/ai",json={"name":"Мадейра"}).status_code==502
+    assert owner.post(prefix+"/ai",json=request).status_code==502
     monkeypatch.setenv("AI_DAILY_REQUEST_LIMIT","2")
-    assert owner.post(prefix+"/ai",json={"name":"Мадейра"}).status_code==429
+    assert owner.post(prefix+"/ai",json=request).status_code==429
 
 def test_simultaneous_edit_returns_conflict(pair):
     from concurrent.futures import ThreadPoolExecutor
@@ -183,33 +183,80 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     monkeypatch.setenv("AI_BASE_URL", "https://openrouter.ai/api/v1")
     monkeypatch.setenv("AI_MODEL", "openai/gpt-4o-mini")
     monkeypatch.setenv("AI_API_KEY", "fixture-key")
+    article = "https://source.example/funchal"
     draft = {
         "summary": "Остров с маршрутами по левадам.",
-        "seasons": [{"quality": "good"}],
-        "transport": {"visa": "Проверьте правила въезда", "sources": ["непроверенный источник"]},
-        "attractions": [{"name": "Пику-ду-Ариейру", "lat": 32.7, "website": "placeholder"}],
-        "extra": "Дополнительное поле модели",
+        "season_notes": ["Некорректный тип"],
+        "transport": {"visa": "Проверьте правила въезда", "sources": [article, "https://made-up.example"]},
+        "attractions": [{"name": "Пику-ду-Ариейру", "lat": 32.7, "website": "placeholder", "source": article}],
+        "budget": [
+            {"category": "food", "minimum": "0", "maximum": "0", "daily_minimum": "5000", "daily_maximum": "5000", "source": article},
+            {"category": "flights", "minimum": "1000", "maximum": "5000", "source": "https://made-up.example"},
+        ],
     }
 
     def completion(url, payload, headers):
         assert url == "https://openrouter.ai/api/v1/chat/completions"
         assert payload["stream"] is False
         assert payload["response_format"] == {"type": "json_object"}
+        assert payload["plugins"][0]["engine"] == "exa"
         assert headers["Authorization"] == "Bearer fixture-key"
         content = "```json\n" + json.dumps({"draft": draft}, ensure_ascii=False) + "\n```"
-        return {"choices": [{"finish_reason": "stop", "message": {"content": [{"type": "text", "text": content}]}}]}
+        return {"choices": [{"finish_reason": "stop", "message": {
+            "content": [{"type": "text", "text": content}],
+            "annotations": [{"type": "url_citation", "url_citation": {"url": article, "title": "Источник"}}],
+        }}]}
 
     monkeypatch.setattr(ai, "request_json", completion)
-    result = owner.post(prefix+"/ai", json={"name": "Мадейра"})
+    result = owner.post(prefix+"/ai", json={"cities": ["Фуншал"], "days": 10})
     assert result.status_code == 200
     output = result.json()
-    assert output["skipped"] == ["seasons"]
-    assert set(output["draft"]) == {"summary", "attractions", "transport"}
+    assert output["skipped"] == ["season_notes"]
+    assert set(output["draft"]) == {"summary", "attractions", "transport", "budget"}
     assert output["draft"]["transport"]["verify_visa"]
-    assert output["draft"]["transport"]["sources"] == []
+    assert output["draft"]["transport"]["sources"] == [article]
     assert output["draft"]["attractions"][0]["website"] == ""
     assert "lat" not in output["draft"]["attractions"][0]
+    assert len(output["draft"]["budget"]) == 1
+    assert output["draft"]["budget"][0]["minimum"] == "50000"
+    assert output["draft"]["budget"][0]["unit"] == "person"
 
-    result = owner.post(prefix+"/ai", json={"name": "Мадейра", "section": "seasons"})
-    assert result.status_code == 502
-    assert "не вернул подходящих полей" in result.json()["error"]
+
+def test_empty_card_locations_and_day_based_budget(pair):
+    owner, partner = pair
+    blank = owner.post(prefix + "/destinations", json={})
+    assert blank.status_code == 201
+    empty = blank.json()
+    assert empty["title"] == "Без направления" and empty["status"] == "idea"
+    assert empty["days"] is None and empty["countries"] == [] and empty["cities"] == []
+
+    countries = [{"name": "Португалия", "code": "PT", "lat": 39.5, "lon": -8}]
+    cities = [{"name": "Лиссабон", "code": "PT", "country": "Португалия", "lat": 38.7, "lon": -9.1},
+              {"name": "Порту", "code": "PT", "country": "Португалия", "lat": 41.1, "lon": -8.6}]
+    data = {"countries": countries, "cities": cities, "days": 10, "people": 2, "status": "visited",
+            "journal": {"actual_rub": "120000.50"},
+            "budget": [
+                {"category": "food", "minimum": 0, "maximum": 0, "unit": "person", "daily_minimum": 5000, "daily_maximum": 5000},
+                {"category": "flights", "minimum": 10000, "maximum": 10000, "unit": "person"},
+                {"category": "stay", "minimum": 15000, "maximum": 15000, "unit": "person"},
+            ]}
+    path = prefix + "/destinations/" + empty["id"]
+    result = owner.put(path, json={**data, "version": empty["version"]})
+    assert result.status_code == 200, result.text
+    card = result.json()
+    assert card["title"] == "Лиссабон, Порту"
+    assert card["totals"]["person_categories"] == {"food": "50000.00", "flights": "10000.00", "stay": "15000.00"}
+    assert card["actual_totals"]["mean"] == "120000.50"
+    updated = partner.put(path, json={**data, "days": 5, "version": card["version"]}).json()
+    assert updated["totals"]["person_categories"] == {"food": "25000.00", "flights": "10000.00", "stay": "15000.00"}
+    assert updated["budget"][0]["minimum"] == "25000.00"
+    assert partner.get(prefix+"/destinations",params={"q":"Порту","country":"Португалия"}).json()["total"] == 1
+
+
+def test_climate_aggregates_monthly_weather():
+    samples = [f"2024-06-{day:02d}" for day in range(1, 31)]
+    payload = {"daily": {"time": samples, "temperature_2m_max": [22] * 30, "precipitation_sum": [2] * 30}}
+    result = places.monthly_seasons(payload)
+    assert len(result) == 12
+    assert result[5].model_dump() == {"quality": "good", "temp": 22, "rain": "60 мм/мес."}
+    assert result[0].quality == "unknown"

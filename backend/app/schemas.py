@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 def web_url(value: str) -> str:
     if not value:
@@ -28,7 +28,7 @@ Currency = Annotated[str, StringConstraints(to_upper=True, pattern=r"^[A-Z]{3}$"
 Money = Annotated[Decimal, Field(ge=0, max_digits=16, decimal_places=2)]
 Lat = Annotated[float, Field(ge=-90, le=90)]
 Lon = Annotated[float, Field(ge=-180, le=180)]
-Status = Literal["idea", "wanted", "priority", "planning", "booked", "visited", "later"]
+Status = Literal["idea", "visited"]
 Score = Annotated[int, Field(ge=1, le=10)]
 
 class Input(BaseModel):
@@ -59,6 +59,26 @@ class Season(Input):
     temp: Annotated[int, Field(ge=-90, le=70)] | None = None
     rain: Short = ""
 
+class Place(Input):
+    name: Required
+    code: Annotated[str, StringConstraints(pattern=r"^(?:[A-Z]{2})?$")] = ""
+    country: Short = ""
+    lat: Lat | None = None
+    lon: Lon | None = None
+    id: Short = ""
+
+    @model_validator(mode="after")
+    def check_coordinates(self):
+        if (self.lat is None) != (self.lon is None):
+            raise ValueError("Укажите обе координаты места")
+        return self
+
+class Credit(Input):
+    author: Annotated[str, StringConstraints(max_length=500)] = ""
+    license: Short = ""
+    license_url: Url = ""
+    source: Url = ""
+
 class Spot(Input):
     name: Required
     description: Long = ""
@@ -71,6 +91,7 @@ class Spot(Input):
     priority: Literal["low", "normal", "high"] = "normal"
     visited: bool = False
     notes: Long = ""
+    source: Url = ""
 
 class Link(Input):
     name: Required
@@ -99,6 +120,7 @@ class Journal(Input):
     score: Score | None = None
     return_again: bool = False
     photos: list[Url] = Field(default_factory=list, max_length=60)
+    actual_rub: Money | None = None
 
     @model_validator(mode="after")
     def check_dates(self):
@@ -119,15 +141,21 @@ class BudgetInput(Input):
     source: Url = ""
     checked: date | None = None
     actual: bool = False
+    daily_minimum: Money | None = None
+    daily_maximum: Money | None = None
 
     @model_validator(mode="after")
     def check_range(self):
         if self.maximum < self.minimum:
             raise ValueError("Максимум должен быть не меньше минимума")
+        if (self.daily_minimum is None) != (self.daily_maximum is None):
+            raise ValueError("Укажите обе дневные оценки")
+        if self.daily_minimum is not None and (self.daily_maximum < self.daily_minimum or self.category == "flights" or self.actual):
+            raise ValueError("Недопустимая дневная оценка")
         return self
 
 class Card(Input):
-    name: Required
+    name: Short = ""
     country: Short = ""
     region: Short = ""
     city: Short = ""
@@ -139,13 +167,18 @@ class Card(Input):
     features: Long = ""
     tags: list[Short] = Field(default_factory=list, max_length=24)
     types: list[Short] = Field(default_factory=list, max_length=12)
-    days: int = Field(7, ge=1, le=365)
+    days: int | None = Field(None, ge=1, le=365)
     people: int = Field(2, ge=1, le=100)
     departure: Short = "Москва"
     status: Status = "idea"
     priority: int = Field(0, ge=0, le=3)
     cover: CoverUrl = ""
+    cover_credit: Credit | None = None
+    cover_override: bool = False
+    countries: list[Place] | None = Field(None, max_length=20)
+    cities: list[Place] | None = Field(None, max_length=30)
     seasons: list[Season] = Field(default_factory=lambda: [Season() for _ in range(12)], min_length=12, max_length=12)
+    climate_place: Place | None = None
     weather: Long = ""
     season_notes: Long = ""
     high_season: Short = ""
@@ -155,6 +188,11 @@ class Card(Input):
     transport: Transport = Field(default_factory=Transport)
     journal: Journal = Field(default_factory=Journal)
     budget: list[BudgetInput] = Field(default_factory=list, max_length=100)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def old_status(cls, status):
+        return "idea" if status in ("wanted", "priority", "planning", "booked", "later") else status
 
     @model_validator(mode="after")
     def check_coordinates(self):
@@ -198,6 +236,7 @@ class ExternalPhoto(Input):
 
 class PhotoOrder(Input):
     ids: list[str] = Field(max_length=60)
+    use_as_cover: bool = False
 
 class ImportedPhoto(Input):
     id: Annotated[str, StringConstraints(pattern=r"^[a-f0-9-]{36}$")] | None = None

@@ -4,7 +4,7 @@ import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-rout
 import {ArrowDown, ArrowUp, CalendarDays, Clock3, ExternalLink, ImagePlus, MapPin, Pencil, Send, Star, Trash2, Users, Wallet} from 'lucide-react';
 import {Dialog, Empty, ErrorText, Field, PageTitle, Skeleton, StatusChip} from './common';
 import {CardImage, FavoriteButton} from './library';
-import {api,budgetLabel,categories,criteria,date,fullMonths,hasBudget,json,linkTypes,months,quality,rub,seasonLabel,units,type Comment,type Destination,type HistoryEvent,type Totals,type User,type Vote} from './data';
+import {actualLabel,api,budgetLabel,cardPlaces,categories,countriesFor,criteria,date,fullMonths,hasBudget,json,linkTypes,months,quality,rub,seasonLabel,tripDate,type Comment,type Destination,type HistoryEvent,type Totals,type User,type Vote} from './data';
 import {cardLabels} from './editor';
 
 const DetailMap=lazy(()=>import('./world').then(module=>({default:module.DetailMap})));
@@ -41,16 +41,16 @@ function Overview({item,user}:{item:Destination;user:User}){
   const transport=item.transport;
   const hasTransport=Object.entries(transport).some(([,value])=>Array.isArray(value)?value.length:Boolean(value));
   return <div className="detail-sections">
-    <Section title="О направлении"><p className="long-text">{item.description||item.summary||'Описание пока не добавлено.'}</p>
+    <Section title="О направлении"><p className="long-text">{item.summary||'Описание пока не добавлено.'}</p>
       {item.why&&<><h3>Почему хотим поехать</h3><p className="long-text">{item.why}</p></>}{item.features&&<><h3>Особенности</h3><p className="long-text">{item.features}</p></>}
-      <div className="pill-row">{[...item.types,...item.tags].map((tag,index)=><span className="pill" key={index}>{tag}</span>)}</div>
+      <div className="pill-row">{item.types.map((tag,index)=><span className="pill" key={index}>{tag}</span>)}</div>
     </Section>
     <Section title="Когда ехать"><div className="month-grid">{item.seasons.map((entry,index)=><div className={`quality-${entry.quality}`} key={index} aria-label={`${fullMonths[index]}: ${quality[entry.quality]}`} title={`${quality[entry.quality]}${entry.rain?` · Осадки: ${entry.rain}`:''}`}><b>{months[index]}</b><span>{entry.temp!==null?`${entry.temp}°`:'—'}</span><small>{entry.rain}</small></div>)}</div>
       {(item.high_season||item.low_season)&&<p>{item.high_season&&`Высокий сезон · ${item.high_season}`}{item.high_season&&item.low_season&&' / '}{item.low_season&&`Низкий сезон · ${item.low_season}`}</p>}
-      <p className="long-text muted">{[item.season_notes,item.weather].filter(Boolean).join('\n')||'Температура и осадки отражают приблизительные климатические условия.'}</p>
+      <p className="long-text muted">{item.season_notes||'Температура и осадки отражают приблизительные климатические условия.'}</p>
     </Section>
-    <Section title="Что посмотреть">{item.attractions.length?<div className="spot-list">{item.attractions.map((spot,index)=><article key={index}>{spot.photo&&<img src={spot.photo} alt="" loading="lazy"/>}<div><h3>{spot.name}</h3><p className="muted">{spot.visited?'Посетили':'В планах'} · Приоритет {{low:'низкий',normal:'обычный',high:'высокий'}[spot.priority]}{spot.price!==null&&` · ${rub(spot.price)}`}</p><p className="long-text">{spot.description}</p>{spot.notes&&<p className="long-text">{spot.notes}</p>}<div className="external-links">{spot.website&&<Ext url={spot.website}>Сайт</Ext>}{spot.map&&<Ext url={spot.map}>Карта</Ext>}</div></div></article>)}</div>:<p className="muted">Места пока не добавлены.</p>}
-      {(item.lat!==null||item.attractions.some(spot=>spot.lat!==null))&&<Suspense fallback={<p>Загружаем карту…</p>}><DetailMap item={item}/></Suspense>}
+    {cardPlaces(item).some(place=>place.lat!==null)||(cardPlaces(item).length===0&&item.lat!==null)?<Section title="Места на карте"><Suspense fallback={<p>Загружаем карту…</p>}><DetailMap item={item}/></Suspense></Section>:null}
+    <Section title="Что посмотреть">{item.attractions.length?<div className="spot-list">{item.attractions.map((spot,index)=><article key={index}>{spot.photo&&<img src={spot.photo} alt="" loading="lazy"/>}<div><h3>{spot.name}</h3>{spot.price!==null&&<p className="muted">{rub(spot.price)}</p>}<p className="long-text">{spot.description}</p><div className="external-links">{spot.website&&<Ext url={spot.website}>Сайт</Ext>}{spot.map&&<Ext url={spot.map}>Карта</Ext>}{spot.source&&<Ext url={spot.source}>Источник</Ext>}</div></div></article>)}</div>:<p className="muted">Места пока не добавлены.</p>}
     </Section>
     <Section title="Транспорт и документы">{hasTransport?<dl className="detail-data">
       {Object.entries({route:'Как добраться',airports:'Аэропорты',local:'Транспорт',travel_time:'Время в пути',visa:'Виза',documents:'Документы',checked:'Проверено'}).map(([key,label])=>{const value=transport[key as keyof typeof transport];return typeof value==='string'&&value?<div key={key}><dt>{label}</dt><dd className="long-text">{value}</dd></div>:null;})}
@@ -65,28 +65,30 @@ function Overview({item,user}:{item:Destination;user:User}){
 
 function Amounts({totals,show}:{totals:Totals;show:boolean}){
   if (!show) return <p className="muted">Статьи расходов пока не добавлены.</p>;
-  const labels={min:'Минимум',max:'Максимум',mean:'Ориентир',person:'На человека',day:'На день'};
+  const labels={person_min:'Минимум / чел.',person_max:'Максимум / чел.',person:'Средний бюджет / чел.'};
   return <>{totals.missing.length>0&&<p className="message warning">Не указаны курсы {totals.missing.join(', ')}. Итоги включают только доступные суммы.</p>}
+    {totals.missing_days&&<p className="message warning">Укажите длительность, чтобы включить дневные оценки в итог.</p>}
     <div className="amounts">{Object.entries(labels).map(([key,label])=><div key={key}><span>{label}</span><b>{rub(totals[key as keyof typeof labels])}</b></div>)}</div>
-    <div className="budget-bars">{Object.entries(totals.categories).map(([key,value])=><div key={key}><span>{categories[key as keyof typeof categories]}</span><meter min={0} max={Number(totals.mean)||1} value={Number(value)} aria-label={categories[key as keyof typeof categories]}/><b>{rub(value)}</b></div>)}</div>
+    <div className="budget-bars">{Object.entries(totals.person_categories).map(([key,value])=><div key={key}><span>{categories[key as keyof typeof categories]}</span><meter min={0} max={Number(totals.person)||1} value={Number(value)} aria-label={categories[key as keyof typeof categories]}/><b>{rub(value)}</b></div>)}</div>
   </>;
 }
 
-function BudgetView({item,actual=false}:{item:Destination;actual?:boolean}){
-  const expenses=item.budget.filter(entry=>entry.actual===actual);
-  return <Section title={actual?'Фактические расходы':'Планируемый бюджет'}><Amounts totals={actual?item.actual_totals:item.totals} show={hasBudget(item,actual)}/>
-    {actual&&hasBudget(item)&&hasBudget(item,true)&&!item.totals.missing.length&&!item.actual_totals.missing.length&&<p>План · {rub(item.totals.mean)}. Факт · {rub(item.actual_totals.mean)}. Разница · {rub(Number(item.actual_totals.mean)-Number(item.totals.mean))}.</p>}
-    <div className="expense-list">{expenses.map((entry,index)=><article key={index}><div><b>{categories[entry.category]}</b><strong>{entry.minimum===entry.maximum?entry.minimum:`${entry.minimum}–${entry.maximum}`} {entry.currency}</strong></div><p>{units[entry.unit]}{entry.checked&&` · Цена на ${entry.checked}`}</p>{entry.notes&&<p>{entry.notes}</p>}{entry.source&&<Ext url={entry.source}>Источник цены</Ext>}</article>)}</div>
-    <Link className="button ghost" to={`/destinations/${item.id}/edit`}><Pencil size={16}/> Изменить {actual?'расходы':'бюджет'}</Link>
+function BudgetView({item}:{item:Destination}){
+  const expenses=item.budget.filter(entry=>!entry.actual);
+  return <Section title="Планируемый бюджет"><Amounts totals={item.totals} show={hasBudget(item)}/>
+    <div className="expense-list">{expenses.map((entry,index)=><article key={index}><div><b>{categories[entry.category]}</b><strong>{entry.minimum===entry.maximum?entry.minimum:`${entry.minimum}–${entry.maximum}`} {entry.currency}</strong></div><p>На человека за поездку{entry.checked&&` · Цена на ${entry.checked}`}</p>{entry.notes&&<p>{entry.notes}</p>}{entry.source&&<Ext url={entry.source}>Источник цены</Ext>}</article>)}</div>
+    <Link className="button ghost" to={`/destinations/${item.id}/edit`}><Pencil size={16}/> Изменить бюджет</Link>
   </Section>;
 }
 function JournalView({item}:{item:Destination}){
   const journal=item.journal;
-  return <div className="detail-sections"><Section title="Журнал поездки"><dl className="detail-data">
-    <div><dt>Даты</dt><dd>{[journal.start,journal.end].filter(Boolean).join(' — ')||'Не указаны'}</dd></div>
-    {journal.score!==null&&<div><dt>Общая оценка</dt><dd>{journal.score}/10</dd></div>}{journal.return_again&&<div><dt>Вернулись бы?</dt><dd>Да</dd></div>}
-    {Object.entries({impressions:'Впечатления',places:'Понравившиеся места',notes:'Заметки'}).map(([key,label])=>{const value=journal[key as keyof typeof journal];return typeof value==='string'&&value?<div key={key}><dt>{label}</dt><dd className="long-text">{value}</dd></div>:null;})}
-    </dl><div className="photo-grid">{journal.photos.map((url,index)=><a key={index} href={url} target="_blank" rel="noreferrer"><img src={url} alt={`Фото поездки ${index+1}`} loading="lazy"/></a>)}</div><Link className="button ghost" to={`/destinations/${item.id}/edit`}>Редактировать журнал</Link></Section><BudgetView item={item} actual/></div>;
+  const dates=[journal.start,journal.end].filter((value):value is string=>Boolean(value)).map(tripDate);
+  return <Section title="Журнал поездки"><dl className="detail-data">
+    <div><dt>Даты</dt><dd>{dates.join(' — ')||'Не указаны'}</dd></div>
+    {journal.return_again&&<div><dt>Вернулись бы?</dt><dd>Да</dd></div>}
+    {journal.impressions&&<div><dt>Впечатления</dt><dd className="long-text">{journal.impressions}</dd></div>}
+    <div><dt>Фактические расходы за всю поездку</dt><dd>{actualLabel(item)}</dd></div>
+    </dl><Link className="button ghost" to={`/destinations/${item.id}/edit`}>Редактировать журнал</Link></Section>;
 }
 
 function Comments({item,user}:{item:Destination;user:User}){
@@ -122,22 +124,22 @@ function Photos({item}:{item:Destination}){
     const form=new FormData();files.forEach(file=>form.append('files',file));
     mutation.mutate({options:{method:'POST',body:form}});
   };
-  const reorder=(index:number,target:number)=>{
+  const reorder=(index:number,target:number,useAsCover=false)=>{
     const ids=item.photos.map(photo=>photo.id);const [selected]=ids.splice(index,1);ids.splice(target,0,selected);
-    mutation.mutate({target:'/order',options:json('PUT',{ids})});
+    mutation.mutate({target:'/order',options:json('PUT',{ids,use_as_cover:useAsCover})});
   };
   return <Section title="Фотогалерея">
     <label className={`button primary upload-button ${mutation.isPending?'disabled':''}`}><ImagePlus size={19}/> Загрузить фотографии<input type="file" aria-label="Загрузить фотографии" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple disabled={mutation.isPending} onChange={event=>{upload(Array.from(event.target.files??[]));event.target.value='';}}/></label>
     <form className="inline-form" onSubmit={event=>void link(event)}><Field label="Ссылка на фотографию"><input type="url" required value={url} onChange={event=>setUrl(event.target.value)} placeholder="https://…"/></Field><Field label="Подпись"><input value={caption} maxLength={200} onChange={event=>setCaption(event.target.value)}/></Field><button className="button ghost" disabled={mutation.isPending}>Добавить ссылку</button></form>
     <ErrorText error={mutation.error??uploadError}/>
-    {item.cover&&!item.photos.length&&<button className="bare cover-preview" onClick={()=>setZoom({url:item.cover,caption:item.name})}><img src={item.cover} alt={item.name}/><span>Текущая обложка</span></button>}
+    {item.cover&&item.image===item.cover&&<button className="bare cover-preview" onClick={()=>setZoom({url:item.cover,caption:item.title})}><img src={item.cover} alt={item.title}/><span>Текущая обложка</span></button>}
     <div className="photo-grid">{item.photos.map((photo,index)=><article key={photo.id}><button className="bare photo-open" aria-label={`Увеличить фотографию ${index+1}`} onClick={()=>setZoom(photo)}><img src={photo.thumb} alt={photo.caption||`Фото ${index+1}`} loading="lazy"/></button>
-      {photo.caption&&<p>{photo.caption}</p>}<div className="photo-controls">{index===0?<span className="pill">Обложка</span>:<button className="button ghost small" disabled={mutation.isPending} onClick={()=>reorder(index,0)}>На обложку</button>}
+      {photo.caption&&<p>{photo.caption}</p>}<div className="photo-controls">{index===0&&item.image===photo.thumb?<span className="pill">Обложка</span>:<button className="button ghost small" disabled={mutation.isPending} onClick={()=>reorder(index,0,true)}>На обложку</button>}
       <button className="icon-btn" aria-label="Фото выше" disabled={index===0||mutation.isPending} onClick={()=>reorder(index,index-1)}><ArrowUp size={16}/></button>
       <button className="icon-btn" aria-label="Фото ниже" disabled={index===item.photos.length-1||mutation.isPending} onClick={()=>reorder(index,index+1)}><ArrowDown size={16}/></button>
       <button className="icon-btn danger" aria-label="Удалить фотографию" disabled={mutation.isPending} onClick={()=>setRemove(photo.id)}><Trash2 size={16}/></button></div>
     </article>)}</div>
-    {zoom&&<Dialog title={zoom.caption||item.name} close={()=>setZoom(undefined)}><img className="zoom-image" src={zoom.url} alt={zoom.caption||item.name}/></Dialog>}
+    {zoom&&<Dialog title={zoom.caption||item.title} close={()=>setZoom(undefined)}><img className="zoom-image" src={zoom.url} alt={zoom.caption||item.title}/></Dialog>}
     {remove&&<Dialog title="Удалить фотографию?" close={()=>setRemove(undefined)}><button type="button" className="button danger" disabled={mutation.isPending} onClick={()=>mutation.mutate({target:`/${remove}`,options:{method:'DELETE'}},{onSuccess:()=>setRemove(undefined)})}>Удалить</button><ErrorText error={mutation.error}/></Dialog>}
   </Section>;
 }
@@ -158,10 +160,11 @@ export default function Detail({user}:{user:User}){
   const tab=params.get('tab') as keyof typeof tabs|null;
   const current=tab&&tab in tabs?tab:'overview';
   return <>
-    <PageTitle title={item.name} description={[item.country,item.region,item.city].filter(Boolean).join(' · ')} back="/" action={<div className="title-actions"><Link className="button primary" to={`/destinations/${id}/edit`}><Pencil size={17}/> Редактировать</Link><button className="button ghost danger" aria-label="Переместить в корзину" onClick={()=>setConfirm(true)}><Trash2 size={17}/></button></div>}/>
+    <PageTitle title={item.title} description={countriesFor(item).filter(place=>place!==item.title).join(', ')} back="/" action={<div className="title-actions"><Link className="button primary" to={`/destinations/${id}/edit`}><Pencil size={17}/> Редактировать</Link><button className="button ghost danger" aria-label="Переместить в корзину" onClick={()=>setConfirm(true)}><Trash2 size={17}/></button></div>}/>
     <ErrorText error={result.error}/>{location.state?.notice&&<p className="message success" role="status">{location.state.notice}</p>}
     <div className="detail-hero"><CardImage item={item}/><StatusChip value={item.status}/><FavoriteButton item={item}/></div>
-    <div className="detail-facts"><span><CalendarDays size={18}/>{seasonLabel(item)}</span><span><Users size={18}/>{item.people} чел. · {item.days} дн.</span><span><Wallet size={18}/>{budgetLabel(item)}</span><span><MapPin size={18}/>{item.departure}</span></div>
+    <div className="detail-facts"><span><CalendarDays size={18}/>{seasonLabel(item)}</span><span><Users size={18}/>{item.people} чел.{item.days!==null&&` · ${item.days} дн.`}</span><span><Wallet size={18}/>{budgetLabel(item)}</span><span><MapPin size={18}/>{item.departure}</span></div>
+    {item.cover_credit&&item.image===item.cover&&<p className="muted detail-credit"><Ext url={item.cover_credit.source}>{item.cover_credit.author||'Wikimedia Commons'}</Ext>{item.cover_credit.license_url?<Ext url={item.cover_credit.license_url}>{item.cover_credit.license}</Ext>:item.cover_credit.license}</p>}
     <p className="muted detail-credit">{item.author} · создано {date(item.created)} · изменено {date(item.updated)}</p>
     <div className="tabs detail-tabs">{Object.entries(tabs).map(([value,label])=><button key={value} className={current===value?'current':''} aria-pressed={current===value} onClick={()=>setParams({tab:value})}>{label}</button>)}</div>
     {current==='overview'&&<Overview item={item} user={user}/>}
@@ -170,6 +173,6 @@ export default function Detail({user}:{user:User}){
     {current==='comments'&&<Comments item={item} user={user}/>}
     {current==='journal'&&<JournalView item={item}/>}
     {current==='history'&&<History id={item.id}/>}
-    {confirm&&<Dialog title="Переместить направление в корзину?" close={()=>setConfirm(false)}><p>«{item.name}» можно будет восстановить из корзины.</p><div className="title-actions"><button className="button ghost" onClick={()=>setConfirm(false)}>Отмена</button><button className="button danger" disabled={mutation.isPending} onClick={()=>mutation.mutate()}>В корзину</button></div><ErrorText error={mutation.error}/></Dialog>}
+    {confirm&&<Dialog title="Переместить направление в корзину?" close={()=>setConfirm(false)}><p>«{item.title}» можно будет восстановить из корзины.</p><div className="title-actions"><button className="button ghost" onClick={()=>setConfirm(false)}>Отмена</button><button className="button danger" disabled={mutation.isPending} onClick={()=>mutation.mutate()}>В корзину</button></div><ErrorText error={mutation.error}/></Dialog>}
   </>;
 }

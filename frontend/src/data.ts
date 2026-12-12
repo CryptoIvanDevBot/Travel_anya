@@ -2,8 +2,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
 export const statuses = {
-  idea: 'Идея', wanted: 'Хотим посетить', priority: 'В приоритете', planning: 'Планируем',
-  booked: 'Забронировано', visited: 'Посетили', later: 'Отложено',
+  idea: 'Идея', visited: 'Посетили',
 };
 export type Status = keyof typeof statuses;
 export const months = ['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'];
@@ -17,21 +16,24 @@ export type Vote = Record<keyof typeof criteria, number>;
 export type Rating = Vote & {user:string; name:string};
 export type Photo = {id:string; url:string; thumb:string; caption:string; external:boolean};
 export type Season = {quality:keyof typeof quality; temp:number|null; rain:string};
-export type Spot = {name:string; description:string; photo:string; lat:number|null; lon:number|null; price:string|null; website:string; map:string; priority:'low'|'normal'|'high'; visited:boolean; notes:string};
+export type Place = {name:string;code:string;country:string;lat:number|null;lon:number|null;id:string};
+export type Credit = {author:string;license:string;license_url:string;source:string};
+export type Spot = {name:string; description:string; photo:string; lat:number|null; lon:number|null; price:string|null; website:string; map:string; priority:'low'|'normal'|'high'; visited:boolean; notes:string;source?:string};
 export type Resource = {name:string; url:string; category:keyof typeof linkTypes; notes:string};
-export type Budget = {category:keyof typeof categories; minimum:string; maximum:string; currency:string; unit:keyof typeof units; notes:string; source:string; checked:string|null; actual:boolean};
+export type Budget = {category:keyof typeof categories; minimum:string; maximum:string; currency:string; unit:keyof typeof units; notes:string; source:string; checked:string|null; actual:boolean;daily_minimum?:string|null;daily_maximum?:string|null};
 export type Transport = {route:string; airports:string; local:string; car:boolean; travel_time:string; visa:string; documents:string; sources:string[]; checked:string|null; verify_visa:boolean};
-export type Journal = {start:string|null; end:string|null; impressions:string; places:string; notes:string; score:number|null; return_again:boolean; photos:string[]};
+export type Journal = {start:string|null; end:string|null; impressions:string; places:string; notes:string; score:number|null; return_again:boolean; photos:string[];actual_rub?:string|null};
 export type Card = {
   name:string; country:string; region:string; city:string; lat:number|null; lon:number|null;
+  countries:Place[]; cities:Place[];
   summary:string; description:string; why:string; features:string; tags:string[]; types:string[];
-  days:number; people:number; departure:string; status:Status; priority:number; cover:string;
-  seasons:Season[]; weather:string; season_notes:string; high_season:string; low_season:string;
+  days:number|null; people:number; departure:string; status:Status; priority:number; cover:string;cover_credit:Credit|null;cover_override:boolean;
+  seasons:Season[]; weather:string; season_notes:string; high_season:string; low_season:string;climate_place:Place|null;
   attractions:Spot[]; links:Resource[]; transport:Transport; journal:Journal; budget:Budget[];
 };
-export type Totals = {min:string; max:string; mean:string; person:string; day:string; missing:string[]; categories:Partial<Record<keyof typeof categories,string>>};
+export type Totals = {min:string; max:string; mean:string; person:string; day:string|null; missing:string[]; missing_days:boolean; person_min:string;person_max:string; categories:Partial<Record<keyof typeof categories,string>>;person_categories:Partial<Record<keyof typeof categories,string>>};
 export type Destination = Card & {
-  id:string; version:number; author:string; author_id:string; created:string; updated:string; image:string;
+  id:string; title:string; version:number; author:string; author_id:string; created:string; updated:string; image:string;
   totals:Totals; actual_totals:Totals; score:number|null; mutual:boolean; difference:number|null;
   ratings:Rating[]; favorite:boolean; photos:Photo[];
 };
@@ -44,9 +46,9 @@ export const initialFilters:Filters = {q:'',country:'',status:'',month:'',season
 export function blankCard(settings?:Settings):Card {
   return {
     name:'',country:'',region:'',city:'',lat:null,lon:null,summary:'',description:'',why:'',features:'',tags:[],types:[],
-    days:7,people:settings?.people ?? 2,departure:settings?.departure ?? 'Москва',status:'idea',priority:0,cover:'',
+    countries:[],cities:[],days:null,people:settings?.people ?? 2,departure:settings?.departure ?? 'Москва',status:'idea',priority:0,cover:'',cover_credit:null,cover_override:false,
     seasons:Array.from({length:12},()=>({quality:'unknown',temp:null,rain:''})),
-    weather:'',season_notes:'',high_season:'',low_season:'',attractions:[],links:[],
+    weather:'',season_notes:'',high_season:'',low_season:'',climate_place:null,attractions:[],links:[],
     transport:{route:'',airports:'',local:'',car:false,travel_time:'',visa:'',documents:'',sources:[],checked:null,verify_visa:false},
     journal:{start:null,end:null,impressions:'',places:'',notes:'',score:null,return_again:false,photos:[]},budget:[],
   };
@@ -103,8 +105,12 @@ export const seasonLabel = (card:Card) => {
   if (ranges.length > 1 && ranges[0][0] === 0 && ranges.at(-1)?.at(-1) === 11) ranges[0] = [...ranges.pop()!,...ranges[0]];
   return ranges.map(range=>range.length>1?`${months[range[0]]}–${months[range.at(-1)!]}`:months[range[0]]).join(', ');
 };
-export const hasBudget = (value:Destination,actual=false) => value.budget.some(item=>item.actual===actual);
-export const budgetLabel = (value:Destination) => value.totals.missing.length ? 'Нужен курс валют' : hasBudget(value) ? rub(value.totals.mean) : 'Бюджет не задан';
+export const hasBudget = (value:Destination,actual=false) => (actual&&value.journal.actual_rub!=null)||value.budget.some(item=>item.actual===actual);
+export const budgetLabel = (value:Destination) => value.totals.missing.length ? 'Нужен курс валют' : value.totals.missing_days?'Укажите длительность':hasBudget(value) ? `${rub(value.totals.person)} / чел.` : 'Бюджет не задан';
+export const actualLabel = (value:Destination) => value.actual_totals.missing.length?'Нужен курс валют':hasBudget(value,true)?new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0,maximumFractionDigits:2}).format(Number(value.actual_totals.mean)):'Не указаны';
+export const cardPlaces = (card:Card) => card.cities.length?card.cities:card.countries;
+export const countriesFor = (card:Card) => [...new Set([...card.countries.map(place=>place.name),...card.cities.map(place=>place.country).filter(Boolean)])];
+export const tripDate = (value:string) => new Intl.DateTimeFormat('ru-RU',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value));
 export function useStored<T>(key:string, fallback:T) {
   const [value,setValue] = useState<T>(()=>{try {const saved=localStorage.getItem(key);return saved===null?fallback:JSON.parse(saved);} catch{return fallback;}});
   useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(value));}catch{/* storage can be disabled */}},[key,value]);

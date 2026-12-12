@@ -7,12 +7,12 @@ from sqlalchemy import text
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException
 
-from . import ai, auth, destinations, media, portability, workspace
+from . import ai, auth, destinations, media, places, portability, workspace
 from .db import Session
 from .live import live
 
 app = FastAPI(title="Our Next Adventure", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
-for router in (auth.router, destinations.router, media.router, workspace.router, portability.router, ai.router):
+for router in (auth.router, destinations.router, media.router, workspace.router, portability.router, ai.router, places.router):
     app.include_router(router, prefix="/api/v1")
 app.add_api_websocket_route("/ws/", live)
 

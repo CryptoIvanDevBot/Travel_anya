@@ -9,7 +9,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 
 from .auth import Current, Db
-from .db import uid
+from .db import now, uid
 from .destinations import commit, destination, photo_payload, record
 from .models import Destination, Photo
 from .schemas import ExternalPhoto, PhotoOrder
@@ -92,6 +92,9 @@ def order(identifier: UUID, data: PhotoOrder, member: Current, db: Db):
         raise HTTPException(409, "Список фотографий изменился")
     for pos, photo_id in enumerate(data.ids):
         existing[photo_id].position = pos
+    if data.use_as_cover and data.ids and row.details.get("cover_override"):
+        row.details = {**row.details, "cover_override": False}
+        row.updated = now()
     record(db, member, row, "photos", {"order": {"before": list(existing), "after": data.ids}})
     commit(db, member)
     return [photo_payload(existing[key]) for key in data.ids]

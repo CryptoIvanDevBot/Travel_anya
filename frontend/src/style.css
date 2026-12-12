@@ -267,3 +267,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:210px;
 @media(max-width:385px){.workspace-content{padding-inline:12px}.card-grid{grid-template-columns:1fr}.card-image{height:173px}.form-grid{grid-template-columns:1fr}.list-view .destination-card{grid-template-columns:1fr}.card-body{padding:11px 12px}.rate-row{grid-template-columns:1fr 1fr}.detail-hero .card-image{height:185px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 @media(max-width:650px){.library-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}.library-tabs button{font-size:10px;padding-inline:4px;line-height:1.15;min-height:32px}}
+.geography,.form-grid>.wide{grid-column:1/-1}
+.place-picker{position:relative;align-self:start;min-width:0}
+.place-picker .pill{gap:5px}
+.place-picker .pill button{display:inline-flex}
+.place-options{position:absolute;z-index:5;inset:61px 0 auto;max-height:17rem;overflow:auto;background:white;border:1px solid var(--line);border-radius:8px;list-style:none;padding:.25rem;box-shadow:0 6px 20px #0002}
+.place-options button{display:flex;gap:.5rem;align-items:center;width:100%;padding:.4rem;border-radius:4px;text-align:left}
+.place-options button:hover,.place-options button:focus-visible{background:#edf4ec}
+.place-options small{color:var(--muted)}
+.climate-actions{margin-block:12px;align-items:end}
+.budget-summary{margin-block:10px}
+.cover-credit{display:block;font-size:.7rem;overflow-wrap:anywhere}

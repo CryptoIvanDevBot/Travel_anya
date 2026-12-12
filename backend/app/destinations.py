@@ -10,6 +10,7 @@ from .auth import Current, Db
 from .db import now
 from .live import announce
 from .models import Budget, Comment, Destination, Favorite, History, Photo, Rating, User, Workspace
+from .places import legacy_places
 from .schemas import Card, CommentInput, EditedCard, Flag, Version, Vote
 
 router = APIRouter()
@@ -33,20 +34,37 @@ def commit(db, member):
     db.commit()
     announce(member.workspace_id)
 
-def budget_payload(row):
-    return {"category": row.category, "minimum": str(row.minimum), "maximum": str(row.maximum),
-            "currency": row.currency, "unit": row.unit, "actual": row.actual, **row.details}
-
 def money(amount):
     return str(amount.quantize(Decimal("0.01")))
 
+def units_for(people, days):
+    return {"person": people, "group": 1, "day_person": days * people,
+            "day_group": days, "night": max(0, days - 1), "trip": 1}
+
+def budget_payload(row, card=None):
+    payload = {"category": row.category, "minimum": str(row.minimum), "maximum": str(row.maximum),
+               "currency": row.currency, "unit": row.unit, "actual": row.actual, **row.details}
+    if card is not None and not row.actual:
+        days = card["days"] or 0
+        factor = Decimal(units_for(card["people"], days)[row.unit]) / card["people"]
+        if row.details.get("daily_minimum") is not None:
+            low, high = (Decimal(row.details[key]) * days for key in ("daily_minimum", "daily_maximum"))
+        else:
+            low, high = row.minimum * factor, row.maximum * factor
+        payload.update(minimum=money(low), maximum=money(high), unit="person")
+    return payload
+
 def totals(items, card, rates, actual=False):
     people, days = card["people"], card["days"]
-    units = {"person": people, "group": 1, "day_person": days * people,
-             "day_group": days, "night": max(0, days - 1), "trip": 1}
+    units = units_for(people, days or 0)
     missing = set()
     low = high = Decimal("0")
     categories = defaultdict(lambda: Decimal("0"))
+    missing_days = False
+    actual_rub = card.get("journal", {}).get("actual_rub") if actual else None
+    if actual_rub is not None:
+        low = high = Decimal(actual_rub)
+        items = []
     for item in items:
         if item.actual != actual:
             continue
@@ -54,19 +72,33 @@ def totals(items, card, rates, actual=False):
         if rate is None:
             missing.add(item.currency)
             continue
-        factor = units[item.unit] * Decimal(str(rate))
-        low += item.minimum * factor
-        high += item.maximum * factor
-        categories[item.category] += (item.minimum + item.maximum) * factor / 2
+        if item.details.get("daily_minimum") is not None:
+            if days is None:
+                missing_days = True
+                continue
+            minimum, maximum = (Decimal(item.details[key]) for key in ("daily_minimum", "daily_maximum"))
+            factor = people * days * Decimal(str(rate))
+        else:
+            minimum, maximum = item.minimum, item.maximum
+            factor = units[item.unit] * Decimal(str(rate))
+        low += minimum * factor
+        high += maximum * factor
+        categories[item.category] += (minimum + maximum) * factor / 2
     mean = (low + high) / 2
     return {"min": money(low), "max": money(high), "mean": money(mean),
-            "person": money(mean / people), "day": money(mean / days), "missing": sorted(missing),
-            "categories": {key: money(value) for key, value in categories.items()}}
+            "person": money(mean / people), "person_min": money(low / people), "person_max": money(high / people),
+            "day": money(mean / days) if days else None, "missing": sorted(missing), "missing_days": missing_days,
+            "categories": {key: money(value) for key, value in categories.items()},
+            "person_categories": {key: money(value / people) for key, value in categories.items()}}
 
 def photo_payload(photo):
     url = f"/api/v1/photos/{photo.id}"
     return {"id": photo.id, "url": photo.url or url, "thumb": photo.url or f"{url}?thumb=true",
             "caption": photo.caption, "external": bool(photo.url)}
+
+def destination_title(row, selected_countries, selected_cities):
+    label = ", ".join(item["name"] for item in selected_cities or selected_countries)
+    return label or row.name or "Без направления"
 
 def views(db, member, rows):
     if not rows:
@@ -87,14 +119,19 @@ def views(db, member, rows):
         votes = ratings[row.id]
         wishes = [v["desire"] for v in votes]
         pictures = photos[row.id]
+        selected_countries, selected_cities = legacy_places(row.details, row.country)
+        cover = row.details["cover"]
+        image = pictures[0]["thumb"] if pictures and not (cover and row.details.get("cover_override")) else cover
         results.append({
-            **row.details, "name": row.name, "country": row.country, "status": row.status,
+            **row.details, "name": row.name, "country": row.country,
+            "title": destination_title(row, selected_countries, selected_cities), "countries": selected_countries, "cities": selected_cities,
+            "status": "visited" if row.status == "visited" else "idea",
             "id": row.id, "version": row.version, "author": authors[row.author_id], "author_id": row.author_id,
             "created": row.created, "updated": row.updated, "deleted": row.deleted,
-            "budget": [budget_payload(item) for item in budget[row.id]],
+            "budget": [budget_payload(item, row.details) for item in budget[row.id]],
             "totals": totals(budget[row.id], row.details, rates),
             "actual_totals": totals(budget[row.id], row.details, rates, actual=True),
-            "photos": pictures, "image": pictures[0]["thumb"] if pictures else row.details["cover"],
+            "photos": pictures, "image": image,
             "ratings": votes, "score": round(sum(wishes) / len(wishes), 1) if wishes else None,
             "mutual": len(wishes) >= 2 and min(wishes) >= 8,
             "difference": max(wishes) - min(wishes) if len(wishes) >= 2 else None,
@@ -124,7 +161,7 @@ def write_card(db, member, card, row=None, action="created"):
     for pos, entry in enumerate(card.budget):
         db.add(Budget(destination_id=row.id, position=pos, category=entry.category, minimum=entry.minimum,
                       maximum=entry.maximum, currency=entry.currency, unit=entry.unit, actual=entry.actual,
-                      details=entry.model_dump(mode="json", include={"notes", "source", "checked"})))
+                      details=entry.model_dump(mode="json", include={"notes", "source", "checked", "daily_minimum", "daily_maximum"})))
     record(db, member, row, action, changes)
     return row
 
@@ -142,15 +179,18 @@ def list_destinations(
     entries = views(db, member, rows)
     seasons = {"winter": [11, 0, 1], "spring": [2, 3, 4], "summer": [5, 6, 7], "autumn": [8, 9, 10]}
     def matches(item):
-        text = " ".join([item["name"], item["country"], item["summary"], item["description"], *item["tags"]]).casefold()
-        amount = Decimal(item["totals"]["mean"])
-        planned = any(not entry["actual"] for entry in item["budget"]) and not item["totals"]["missing"]
+        places = [place["name"] for place in [*item["countries"], *item["cities"]]]
+        countries = {place["name"].casefold() for place in item["countries"]}
+        countries.update(place["country"].casefold() for place in item["cities"] if place["country"])
+        text = " ".join([item["title"], item["name"], item["summary"], item["description"], *places, *item["tags"]]).casefold()
+        amount = Decimal(item["totals"]["person"])
+        planned = any(not entry["actual"] for entry in item["budget"]) and not item["totals"]["missing"] and not item["totals"]["missing_days"]
         return (
-            q.casefold().strip() in text and (not country or country.casefold() == item["country"].casefold())
+            q.casefold().strip() in text and (not country or country.casefold() in countries)
             and (not status or item["status"] == status) and (month is None or item["seasons"][month - 1]["quality"] in {"good", "okay"})
             and (not season or any(item["seasons"][index]["quality"] == "good" for index in seasons.get(season, [])))
             and (minimum is None or planned and amount >= minimum) and (maximum is None or planned and amount <= maximum)
-            and (days is None or item["days"] <= days) and (not kind or kind.casefold() in [value.casefold() for value in item["types"]])
+            and (days is None or item["days"] is not None and item["days"] <= days) and (not kind or kind.casefold() in [value.casefold() for value in item["types"]])
             and (score is None or item["score"] is not None and item["score"] >= score)
             and (not author or author in {item["author_id"], item["author"]})
             and (not tag or tag.casefold() in [value.casefold() for value in item["tags"]])
@@ -158,8 +198,8 @@ def list_destinations(
         )
 
     entries = [item for item in entries if matches(item)]
-    keys = {"name": lambda d: d["name"].casefold(), "budget": lambda d: (
-        not any(item["actual"] is False for item in d["budget"]) or bool(d["totals"]["missing"]), Decimal(d["totals"]["mean"])),
+    keys = {"name": lambda d: d["title"].casefold(), "budget": lambda d: (
+        not any(item["actual"] is False for item in d["budget"]) or bool(d["totals"]["missing"]) or d["totals"]["missing_days"], Decimal(d["totals"]["person"])),
         "score": lambda d: d["score"] if d["score"] is not None else -1,
         "priority": lambda d: (d["priority"], d["score"] or -1),
         "updated": lambda d: d["updated"], "created": lambda d: d["created"]}
@@ -264,10 +304,10 @@ def edit_comment(identifier: UUID, comment_id: UUID, data: CommentInput, member:
 
 @router.get("/history")
 def history(member: Current, db: Db, card: UUID | None = None, offset: Annotated[int, Query(ge=0)] = 0):
-    query = select(History, User.name, Destination.name).join(User, User.id == History.author_id).join(
+    query = select(History, User.name, Destination).join(User, User.id == History.author_id).join(
         Destination, Destination.id == History.destination_id).where(History.workspace_id == member.workspace_id)
     if card:
         query = query.where(History.destination_id == str(card))
-    return [{"id": event.id, "destination": event.destination_id, "name": name, "author": author,
+    return [{"id": event.id, "destination": event.destination_id, "name": destination_title(row, *legacy_places(row.details, row.country)), "author": author,
              "action": event.action, "changes": event.changes, "created": event.created}
-            for event, author, name in db.execute(query.order_by(History.created.desc()).offset(offset).limit(60))]
+            for event, author, row in db.execute(query.order_by(History.created.desc()).offset(offset).limit(60))]

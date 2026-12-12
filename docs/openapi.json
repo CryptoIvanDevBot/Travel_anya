@@ -1443,6 +1443,153 @@
         }
       }
     },
+    "/api/v1/places/countries": {
+      "get": {
+        "summary": "Country Options",
+        "operationId": "country_options_api_v1_places_countries_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/places/cities": {
+      "get": {
+        "summary": "City Options",
+        "operationId": "city_options_api_v1_places_cities_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 150,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Country"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/places/climate": {
+      "post": {
+        "summary": "Climate",
+        "operationId": "climate_api_v1_places_climate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Place"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/places/cover": {
+      "post": {
+        "summary": "Cover",
+        "operationId": "cover_api_v1_places_cover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Place"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -1571,6 +1718,36 @@
             "type": "boolean",
             "title": "Actual",
             "default": false
+          },
+          "daily_minimum": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Minimum"
+          },
+          "daily_maximum": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Maximum"
           }
         },
         "additionalProperties": false,
@@ -1587,8 +1764,8 @@
           "name": {
             "type": "string",
             "maxLength": 150,
-            "minLength": 1,
-            "title": "Name"
+            "title": "Name",
+            "default": ""
           },
           "country": {
             "type": "string",
@@ -1677,11 +1854,17 @@
             "title": "Types"
           },
           "days": {
-            "type": "integer",
-            "maximum": 365.0,
-            "minimum": 1.0,
-            "title": "Days",
-            "default": 7
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 365.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
           },
           "people": {
             "type": "integer",
@@ -1700,12 +1883,7 @@
             "type": "string",
             "enum": [
               "idea",
-              "wanted",
-              "priority",
-              "planning",
-              "booked",
-              "visited",
-              "later"
+              "visited"
             ],
             "title": "Status",
             "default": "idea"
@@ -1723,6 +1901,51 @@
             "title": "Cover",
             "default": ""
           },
+          "cover_credit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Credit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cover_override": {
+            "type": "boolean",
+            "title": "Cover Override",
+            "default": false
+          },
+          "countries": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Place"
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Countries"
+          },
+          "cities": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Place"
+                },
+                "type": "array",
+                "maxItems": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cities"
+          },
           "seasons": {
             "items": {
               "$ref": "#/components/schemas/Season"
@@ -1731,6 +1954,16 @@
             "maxItems": 12,
             "minItems": 12,
             "title": "Seasons"
+          },
+          "climate_place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Place"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "weather": {
             "type": "string",
@@ -1789,9 +2022,6 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "name"
-        ],
         "title": "Card"
       },
       "CommentInput": {
@@ -1810,13 +2040,44 @@
         ],
         "title": "CommentInput"
       },
+      "Credit": {
+        "properties": {
+          "author": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Author",
+            "default": ""
+          },
+          "license": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "License",
+            "default": ""
+          },
+          "license_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "title": "License Url",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 2048,
+            "title": "Source",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Credit"
+      },
       "EditedCard": {
         "properties": {
           "name": {
             "type": "string",
             "maxLength": 150,
-            "minLength": 1,
-            "title": "Name"
+            "title": "Name",
+            "default": ""
           },
           "country": {
             "type": "string",
@@ -1905,11 +2166,17 @@
             "title": "Types"
           },
           "days": {
-            "type": "integer",
-            "maximum": 365.0,
-            "minimum": 1.0,
-            "title": "Days",
-            "default": 7
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 365.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
           },
           "people": {
             "type": "integer",
@@ -1928,12 +2195,7 @@
             "type": "string",
             "enum": [
               "idea",
-              "wanted",
-              "priority",
-              "planning",
-              "booked",
-              "visited",
-              "later"
+              "visited"
             ],
             "title": "Status",
             "default": "idea"
@@ -1951,6 +2213,51 @@
             "title": "Cover",
             "default": ""
           },
+          "cover_credit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Credit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cover_override": {
+            "type": "boolean",
+            "title": "Cover Override",
+            "default": false
+          },
+          "countries": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Place"
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Countries"
+          },
+          "cities": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Place"
+                },
+                "type": "array",
+                "maxItems": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cities"
+          },
           "seasons": {
             "items": {
               "$ref": "#/components/schemas/Season"
@@ -1959,6 +2266,16 @@
             "maxItems": 12,
             "minItems": 12,
             "title": "Seasons"
+          },
+          "climate_place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Place"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "weather": {
             "type": "string",
@@ -2023,7 +2340,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "name",
           "version"
         ],
         "title": "EditedCard"
@@ -2229,6 +2545,21 @@
             "type": "array",
             "maxItems": 60,
             "title": "Photos"
+          },
+          "actual_rub": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Rub"
           }
         },
         "additionalProperties": false,
@@ -2335,6 +2666,11 @@
             "type": "array",
             "maxItems": 60,
             "title": "Ids"
+          },
+          "use_as_cover": {
+            "type": "boolean",
+            "title": "Use As Cover",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -2343,6 +2679,66 @@
           "ids"
         ],
         "title": "PhotoOrder"
+      },
+      "Place": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^(?:[A-Z]{2})?$",
+            "title": "Code",
+            "default": ""
+          },
+          "country": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Country",
+            "default": ""
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 90.0,
+                "minimum": -90.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 180.0,
+                "minimum": -180.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lon"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Id",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "Place"
       },
       "Profile": {
         "properties": {
@@ -2371,14 +2767,32 @@
           "name": {
             "type": "string",
             "maxLength": 150,
-            "minLength": 1,
-            "title": "Name"
+            "title": "Name",
+            "default": ""
           },
           "country": {
             "type": "string",
             "maxLength": 150,
             "title": "Country",
             "default": ""
+          },
+          "countries": {
+            "items": {
+              "type": "string",
+              "maxLength": 150
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Countries"
+          },
+          "cities": {
+            "items": {
+              "type": "string",
+              "maxLength": 150
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Cities"
           },
           "departure": {
             "type": "string",
@@ -2394,11 +2808,17 @@
             "default": 2
           },
           "days": {
-            "type": "integer",
-            "maximum": 365.0,
-            "minimum": 1.0,
-            "title": "Days",
-            "default": 7
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 365.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
           },
           "month": {
             "anyOf": [
@@ -2441,9 +2861,6 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "name"
-        ],
         "title": "Prompt"
       },
       "Rate": {
@@ -2694,6 +3111,12 @@
             "type": "string",
             "maxLength": 12000,
             "title": "Notes",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 2048,
+            "title": "Source",
             "default": ""
           }
         },
