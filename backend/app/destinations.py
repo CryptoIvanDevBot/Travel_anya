@@ -129,6 +129,7 @@ def views(db, member, rows):
     for row in rows:
         votes = ratings[row.id]
         wishes = [v["desire"] for v in votes]
+        score = round(sum(vote[key] for vote in votes for key in criteria) / (len(votes) * len(criteria)), 1) if votes else None
         pictures = photos[row.id]
         selected_countries, selected_cities = legacy_places(row.details, row.country)
         cover = row.details["cover"]
@@ -143,7 +144,7 @@ def views(db, member, rows):
             "totals": totals(budget[row.id], row.details, rates),
             "actual_totals": totals(budget[row.id], row.details, rates, actual=True),
             "photos": pictures, "image": image,
-            "ratings": votes, "score": round(sum(wishes) / len(wishes), 1) if wishes else None,
+            "ratings": votes, "score": score,
             "mutual": len(wishes) >= 2 and min(wishes) >= 8,
             "difference": max(wishes) - min(wishes) if len(wishes) >= 2 else None,
             "favorite": row.id in favorites,

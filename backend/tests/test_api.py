@@ -95,9 +95,11 @@ def test_card_budget_filters_and_workspace_isolation(pair):
     assert partner.get(prefix+"/destinations",params={"maximum":200}).json()["total"]==0
     assert owner.put(path,json={**card,"version":1,"name":"Киото"}).status_code==200
     assert partner.put(path,json={**card,"version":1}).status_code==409
-    vote={"desire":9,"appeal":8,"affordability":6,"logistics":7}
-    assert partner.put(path+"/rating",json=vote).json()["score"]==9
-    assert owner.put(path+"/rating",json={**vote,"desire":3}).json()["difference"]==6
+    vote={"desire":7,"appeal":7,"affordability":5,"logistics":5}
+    assert partner.put(path+"/rating",json=vote).json()["score"]==6
+    ratings=owner.put(path+"/rating",json=dict.fromkeys(vote,3)).json()
+    assert ratings["score"]==4.5
+    assert ratings["difference"]==4
     note=partner.post(path+"/comments",json={"text":"Поехали?"}).json()
     assert note["created"]==note["updated"]
     assert owner.put(path+f"/comments/{note['id']}",json={"text":"чужой"}).status_code==404
