@@ -5,6 +5,7 @@ import secrets
 from datetime import timedelta
 from zipfile import ZipFile
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -20,7 +21,7 @@ os.environ.setdefault("APP_ORIGIN", "http://127.0.0.1:18082")
 os.environ.setdefault("APP_SECRET", secrets.token_hex(48))
 os.environ.setdefault("SETUP_TOKEN", secrets.token_hex(32))
 
-from app import ai, media, places
+from app import ai, media, places, workspace
 from app.auth import hasher, origin, refresh_cookie, setup_token
 from app.db import Session
 from app.main import app
@@ -336,6 +337,41 @@ def test_budget_can_offer_unverified_ranges_without_search_prices(pair, monkeypa
     assert rows["food"]["minimum"] == "560" and rows["food"]["daily_minimum"] == "80"
     assert rows["flights"]["minimum"] == "2000" and rows["flights"]["daily_minimum"] is None
     assert all(not row["source"] and row["checked"] is None and "Ориентир ИИ" in row["notes"] for row in rows.values())
+
+
+def test_exchange_rates_use_bank_of_russia_with_mirror_fallback(pair, monkeypatch):
+    owner, _ = pair
+    primary = "https://www.cbr.ru/scripts/XML_daily.asp"
+    mirror = "https://www.cbr-xml-daily.ru/daily_json.js"
+    calls = []
+    xml = ('<?xml version="1.0" encoding="windows-1251"?>'
+           '<ValCurs Date="12.12.2026"><Valute><CharCode>JPY</CharCode><Name>Японская иена</Name>'
+           '<Value>51,2500</Value><Nominal>100</Nominal></Valute></ValCurs>').encode("windows-1251")
+    backup = b'{"Date":"2026-12-11T11:30:00+03:00","Valute":{"JPY":{"Value":51.32,"Nominal":100}}}'
+    payloads = {primary: xml, mirror: backup}
+
+    def download(url):
+        calls.append(url)
+        if url not in payloads:
+            raise httpx.ConnectError("Test connection unavailable")
+        return payloads[url]
+
+    monkeypatch.setattr(workspace, "download_rates", download)
+    response = owner.get(prefix+"/settings/rates")
+    assert response.status_code == 200
+    assert response.json() == {"JPY":{"value":"0.51250000", "date":"2026-12-12"}}
+    assert calls == [primary]
+
+    del payloads[primary]
+    calls.clear()
+    response = owner.get(prefix+"/settings/rates")
+    assert response.status_code == 200
+    assert response.json() == {"JPY":{"value":"0.51320000", "date":"2026-12-11"}}
+    assert calls == [primary, mirror]
+
+    del payloads[mirror]
+    response = owner.get(prefix+"/settings/rates")
+    assert response.status_code == 503
 
 
 def test_ai_route_suggestions(pair, monkeypatch):
