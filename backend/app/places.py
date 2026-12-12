@@ -44,6 +44,8 @@ def search_cities(query, code):
     return [
         Place(name=item["name"], id=str(item["id"]), code=item.get("country_code", ""),
               country=countries[item["country_code"]].name if item.get("country_code") in countries else item.get("country", ""),
+              admin_areas=list(dict.fromkeys(item[key] for key in ("admin1", "admin2", "admin3")
+                                             if item.get(key) and item[key] != item["name"])),
               lat=item["latitude"], lon=item["longitude"])
         for item in payload.get("results", [])
         if item.get("feature_code", "").startswith("PPL") and (not code or item.get("country_code") == code)

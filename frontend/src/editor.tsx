@@ -274,7 +274,7 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
     mutationFn:(place:Place)=>requestCover(place,!card.cities.length),
     onSuccess:data=>setCard(current=>({...current,...data,cover_override:true})),
   });
-  const locationChange=(field:'countries'|'cities',value:Place[])=>setCard(current=>({...current,[field]:value,lat:null,lon:null}));
+  const locationChange=(value:Pick<Card,'countries'|'cities'>)=>setCard(current=>({...current,...value,lat:null,lon:null}));
   const aiButton=(section:string)=>aiStatus.data?.enabled&&<button type="button" className="button ghost small" onClick={()=>setAi(section)}><Sparkles size={16}/> Заполнить с помощью ИИ</button>;
   const text=(key:'departure'|'summary'|'why'|'features'|'season_notes'|'high_season'|'low_season',area=false)=><Text label={cardLabels[key]} value={card[key]} onChange={value=>update(key,value)} area={area}/>;
   const mutation=useMutation({

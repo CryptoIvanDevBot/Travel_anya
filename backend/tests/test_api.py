@@ -322,6 +322,32 @@ def test_country_cover_skips_flag(pair, monkeypatch):
         places.wikimedia_cover.cache_clear()
 
 
+def test_same_name_cities_keep_admin_areas_and_coordinates(pair, monkeypatch):
+    owner, _ = pair
+
+    def public_json(url, params):
+        assert params["name"] == "Спрингфилд"
+        return {"results": [
+            {"id": 1, "name": "Спрингфилд", "feature_code": "PPLA", "country_code": "US",
+             "admin1": "Иллинойс", "admin2": "Сангамон", "admin3": "Спрингфилд", "latitude": 39.8, "longitude": -89.6},
+            {"id": 2, "name": "Спрингфилд", "feature_code": "PPL", "country_code": "US",
+             "admin1": "Массачусетс", "admin2": "Хампден", "latitude": 42.1, "longitude": -72.6},
+        ]}
+
+    monkeypatch.setattr(places, "public_json", public_json)
+    places.search_cities.cache_clear()
+    try:
+        response = owner.get(prefix+"/places/cities", params={"q": "Спрингфилд"})
+        assert response.status_code == 200
+        west, east = response.json()
+        assert (west["id"], west["admin_areas"], west["lat"]) == ("1", ["Иллинойс", "Сангамон"], 39.8)
+        assert (east["id"], east["admin_areas"], east["lat"]) == ("2", ["Массачусетс", "Хампден"], 42.1)
+        card = owner.post(prefix+"/destinations", json={"cities": [east]})
+        assert card.status_code == 201 and card.json()["cities"] == [east]
+    finally:
+        places.search_cities.cache_clear()
+
+
 def test_empty_card_locations_and_day_based_budget(pair):
     owner, partner = pair
     blank = owner.post(prefix + "/destinations", json={})

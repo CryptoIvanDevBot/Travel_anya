@@ -1,4 +1,4 @@
-import {type ReactNode, useEffect, useRef} from 'react';
+import {type ReactNode, useEffect, useId, useRef} from 'react';
 import {Link} from 'react-router-dom';
 import {ArrowLeft, Compass, MapPin, X} from 'lucide-react';
 import {statuses, type Status, type User} from './data';
@@ -18,8 +18,9 @@ export function PageTitle({title,description,action,back}:{title:string;descript
 }
 export function Dialog({title,close,children}:{title:string;close:()=>void;children:ReactNode}){
   const element=useRef<HTMLDialogElement>(null);
+  const titleId=useId();
   useEffect(()=>{const dialog=element.current;dialog?.showModal();return()=>dialog?.close();},[]);
-  return <dialog ref={element} onCancel={event=>{event.preventDefault();close();}} onClick={event=>{if(event.target===event.currentTarget)close();}}><div className="dialog-content"><header><h2>{title}</h2><button className="icon-btn" type="button" aria-label="Закрыть" onClick={close}><X size={21}/></button></header>{children}</div></dialog>;
+  return <dialog ref={element} aria-labelledby={titleId} onCancel={event=>{event.preventDefault();close();}} onClick={event=>{if(event.target===event.currentTarget)close();}}><div className="dialog-content"><header><h2 id={titleId}>{title}</h2><button className="icon-btn" type="button" aria-label="Закрыть" onClick={close}><X size={21}/></button></header>{children}</div></dialog>;
 }
 export function Field({label,children,wide=false}:{label:string;children:ReactNode;wide?:boolean}){
   return <label className={wide?'field wide':'field'}><span>{label}</span>{children}</label>;

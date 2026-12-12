@@ -274,7 +274,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:210px;
 .place-picker .pill{gap:5px}
 .place-picker .pill button{display:inline-flex}
 .place-options{position:absolute;z-index:5;inset:61px 0 auto;max-height:17rem;overflow:auto;background:white;border:1px solid var(--line);border-radius:8px;list-style:none;padding:.25rem;box-shadow:0 6px 20px #0002}
-.place-options button{display:flex;gap:.5rem;align-items:center;width:100%;padding:.4rem;border-radius:4px;text-align:left}
+.place-options li{display:flex;gap:.25rem;align-items:center}
+.place-options button{display:flex;gap:.35rem;padding:.4rem;border-radius:4px;text-align:left;min-height:36px}
+.place-options .place-choice{flex:1;min-width:0;flex-direction:column;justify-content:center;gap:.1rem;overflow-wrap:anywhere}
+.place-options .place-preview{flex:none;align-items:center;white-space:nowrap;color:var(--green);font-size:.82rem}
 .place-options button:hover,.place-options button:focus-visible{background:#edf4ec}
 .place-options small{color:var(--muted)}
 .climate-actions{margin-block:12px;align-items:end}

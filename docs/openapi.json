@@ -2735,6 +2735,15 @@
             "title": "Country",
             "default": ""
           },
+          "admin_areas": {
+            "items": {
+              "type": "string",
+              "maxLength": 150
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Admin Areas"
+          },
           "lat": {
             "anyOf": [
               {

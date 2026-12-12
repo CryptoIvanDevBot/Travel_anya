@@ -63,6 +63,7 @@ class Place(Input):
     name: Required
     code: Annotated[str, StringConstraints(pattern=r"^(?:[A-Z]{2})?$")] = ""
     country: Short = ""
+    admin_areas: list[Short] = Field(default_factory=list, max_length=3)
     lat: Lat | None = None
     lon: Lon | None = None
     id: Short = ""
