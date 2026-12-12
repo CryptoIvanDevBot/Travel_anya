@@ -2,14 +2,23 @@ import {useState} from 'react';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {CalendarDays,Sparkles} from 'lucide-react';
 import {Dialog} from './common';
-import {ApiError,api,cardPlaces,editCard,json,type Destination} from './data';
+import {ApiError,api,cardPlaces,categories,editCard,json,type Budget,type Card,type Destination} from './data';
 import {applyDraft,fillDraft,isLocationOnly} from './fill';
 
-type Operation='all'|'seasons';
-const titles={all:'Заполнить пустые карточки',seasons:'Обновить сезонность'};
+type Operation='all'|'season_budget';
+const titles={all:'Заполнить пустые карточки',season_budget:'Обновить сезонность и бюджет'};
+const coreBudgetCategories=['flights','stay','food','transport'] as const;
 
 function eligible(item:Destination,operation:Operation){
-  return operation==='all'?isLocationOnly(item):cardPlaces(item).length>0&&!isLocationOnly(item)&&!item.season_sources?.length;
+  return operation==='all'?isLocationOnly(item):cardPlaces(item).length>0&&(!item.season_sources?.length||budgetUpdate(item).needed);
+}
+
+function budgetUpdate(card:Card){
+  const existing=new Set(card.budget.filter(row=>!row.actual).map(row=>row.category));
+  return {
+    needed:coreBudgetCategories.some(key=>!existing.has(key)),
+    missing:(Object.keys(categories) as Budget['category'][]).filter(key=>!existing.has(key)&&(key!=='trip_total'||!existing.size)),
+  };
 }
 
 export function BatchFill({items}:{items:Destination[]}){
@@ -30,22 +39,36 @@ export function BatchFill({items}:{items:Destination[]}){
           continue;
         }
         const card=editCard(current);
-        const result=await fillDraft(card,section,'',{loadWeather:section==='all'});
+        const full=section==='all';
+        const updateBudget=budgetUpdate(card);
+        const needsSeason=!card.season_sources?.length;
+        const plan=full?'all':needsSeason&&updateBudget.needed?'season_budget':needsSeason?'seasons':'budget';
+        const result=await fillDraft(card,plan,'',{
+          loadWeather:full,preserveDays:!full,
+          budgetCategories:!full&&updateBudget.needed?updateBudget.missing:undefined,
+        });
         if(result.aiStatus===429){
           results.push({id:item.id,title:item.title,message:result.warnings?.[0]??'Лимит ИИ исчерпан',success:false});
           remaining=cards.length-index-1;
           break;
         }
-        const hasDraft=section==='seasons'?Boolean(result.draft.season_sources?.length):
-          Object.values(result.draft).some(value=>value!==undefined);
-        if(result.aiFailed||!hasDraft){
-          results.push({id:item.id,title:item.title,message:result.warnings?.[0]??(section==='seasons'?
-            'Не удалось определить сезонность по статьям':'Данных для заполнения мало'),success:false});
+        const budget=[...(result.draft.budget??[]),...(result.budget_estimates??[])]
+          .filter(row=>full||updateBudget.needed&&updateBudget.missing.includes(row.category));
+        const draft:Partial<Card>=full?{...result.draft}:{};
+        if(!full&&needsSeason&&result.draft.season_sources?.length){
+          const {seasons,season_sources,season_notes,high_season,low_season}=result.draft;
+          Object.assign(draft,{seasons,season_sources,season_notes,high_season,low_season});
+        }
+        if(budget.length) draft.budget=budget;
+        if(result.aiFailed||!Object.values(draft).some(value=>value!==undefined)){
+          results.push({id:item.id,title:item.title,message:result.warnings?.[0]??'Нет новых данных для заполнения',success:false});
           continue;
         }
-        const updated=applyDraft(card,result.draft);
+        const updated=applyDraft(card,draft);
         await api<Destination>(`/destinations/${item.id}`,json('PUT',{...updated,version:current.version}));
-        results.push({id:item.id,title:item.title,message:result.warnings?.join(' ')||(section==='seasons'?'Сезонность обновлена':'Заполнена'),success:true});
+        const message=full?(result.warnings?.join(' ')||'Заполнена'):
+          [draft.season_sources?.length?'Сезонность обновлена':'',budget.length?`Добавлено статей бюджета: ${budget.length}`:''].filter(Boolean).join(' · ');
+        results.push({id:item.id,title:item.title,message,success:true});
       }catch(error){
         const message=error instanceof ApiError&&error.status===409?'Карточку изменили во время заполнения':
           error instanceof Error?error.message:'Не удалось заполнить';
@@ -61,8 +84,8 @@ export function BatchFill({items}:{items:Destination[]}){
     <button type="button" className="button ghost batch-button" title={titles.all} onClick={()=>show('all')}>
       <Sparkles size={17}/> {titles.all}
     </button>
-    <button type="button" className="button ghost batch-button" title={titles.seasons} onClick={()=>show('seasons')}>
-      <CalendarDays size={17}/> {titles.seasons}
+    <button type="button" className="button ghost batch-button" title={titles.season_budget} onClick={()=>show('season_budget')}>
+      <CalendarDays size={17}/> {titles.season_budget}
     </button>
     {operation&&<Dialog title={titles[operation]} close={()=>{if(!run.isPending)setOperation(undefined);}}>
       {run.isPending&&progress?<p role="status">Карточка {progress.number} из {progress.total} · {progress.title}</p>
@@ -70,10 +93,10 @@ export function BatchFill({items}:{items:Destination[]}){
           <p>Сохранено карточек: {run.data.results.filter(item=>item.success).length} из {run.data.results.length+run.data.remaining}.</p>
           {run.data.remaining>0&&<p>Осталось обработать после восстановления лимита: {run.data.remaining}.</p>}
           <ul className="resource-list">{run.data.results.map(entry=><li key={entry.id}><b>{entry.title}</b><p>{entry.message}</p></li>)}</ul>
-        </div>:<><p>{operation==='seasons'?'Заполненных карточек без источников сезонности:':'Найдено карточек, где указано только место:'} <b>{candidates.length}</b></p>
-          {operation==='seasons'&&candidates.length>0&&<p>Обновятся оценки месяцев, объяснения сезонности и ссылки на статьи.</p>}
+        </div>:<><p>{operation==='season_budget'?'Карточки с пробелами в сезонности или бюджете:':'Найдено карточек, где указано только место:'} <b>{candidates.length}</b></p>
+          {operation==='season_budget'&&candidates.length>0&&<p>Добавим недостающие статьи расходов, включая ориентиры ИИ. Сезонность обновится в карточках без источников.</p>}
           {candidates.length>0&&<><p>По одной генерации OpenRouter на карточку. Результаты сохраняются автоматически. Оставьте страницу открытой до завершения.</p>
-            <button className="button primary" type="button" disabled={run.isPending} onClick={()=>run.mutate({cards:candidates,section:operation})}>{operation==='seasons'?'Начать обновление':'Начать заполнение'}</button>
+            <button className="button primary" type="button" disabled={run.isPending} onClick={()=>run.mutate({cards:candidates,section:operation})}>{operation==='season_budget'?'Начать обновление':'Начать заполнение'}</button>
           </>}
         </>}
     </Dialog>}

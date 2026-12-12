@@ -141,7 +141,11 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
   });
   const mutation=useMutation({
     mutationFn:()=>fillDraft(card,section,climateKey,{route,month,budget:goal,preferences}),
-    onSuccess:({draft})=>setSelected(['all','budget','public','seasons'].includes(section)?draftKeys(draft):draft.links?.length?['links']:[]),
+    onSuccess:({draft,budget_estimates})=>setSelected(['all','budget','public','seasons'].includes(section)?[
+      ...draftKeys(draft),
+      ...(budget_estimates??[]).filter(row=>!card.budget.some(current=>!current.actual&&current.category===row.category))
+        .map(row=>`estimate:${row.category}`),
+    ]:draft.links?.length?['links']:[]),
   });
   const proposed=draftEntries(mutation.data?.draft??{});
   const skipped=mutation.data?.skipped??[];
@@ -149,7 +153,7 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
   const estimates=mutation.data?.budget_estimates??[];
   const previewDays=card.days??mutation.data?.draft.days??null;
   const missing=mutation.data?.missing_budget??[];
-  const selectable=draftKeys(mutation.data?.draft??{});
+  const selectable=[...draftKeys(mutation.data?.draft??{}),...estimates.map(entry=>`estimate:${entry.category}`)];
   const climate=mutation.data?.climate;
   const seasonDraft=mutation.data?.draft;
   const toggle=(key:string,checked:boolean)=>setSelected(current=>checked?[...current,key]:current.filter(item=>item!==key));
@@ -196,10 +200,7 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
   {mutation.data?.warnings?.map(warning=><p key={warning} className="message warning" role="status">{warning}</p>)}
   {skipped.includes('season_plan')&&<p className="message warning" role="status">Не удалось определить сезонность по найденным статьям.</p>}
   {skipped.some(key=>key!=='season_plan')&&<p className="message warning" role="status">Пропущенные поля из-за неверного формата: {skipped.filter(key=>key!=='season_plan').map(key=>cardLabels[key]??key).join(', ')}.</p>}
-  {!!selectable.length&&<button className="button ghost" type="button" onClick={()=>setSelected(current=>{
-    const checkedEstimates=current.filter(key=>key.startsWith('estimate:'));
-    return selectable.every(key=>current.includes(key))?checkedEstimates:[...selectable,...checkedEstimates];
-  })}>{selectable.every(key=>selected.includes(key))?'Снять выбор':'Выбрать все изменения'}</button>}
+  {!!selectable.length&&<button className="button ghost" type="button" onClick={()=>setSelected(current=>selectable.every(key=>current.includes(key))?[]:selectable)}>{selectable.every(key=>selected.includes(key))?'Снять выбор':'Выбрать все изменения'}</button>}
   <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>toggle(key,checked)}/>
     {key==='cover'&&typeof value==='string'?<img src={value} alt="Предложенная обложка" loading="lazy"/>
       :key==='links'?<ul className="resource-list">{(value as Resource[]).map(link=><li key={link.url}><a href={link.url} target="_blank" rel="noreferrer">{link.name}</a></li>)}</ul>
@@ -221,7 +222,7 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
     <p>{entry.notes}</p><a href={entry.source} target="_blank" rel="noreferrer">Открыть источник цены</a>
   </li>)}</ul></div>}
   {!!estimates.length&&<div><h3>Ориентиры для планирования</h3>
-    <p className="muted">Эти диапазоны предложил ИИ. Отметьте подходящие строки, если хотите включить их в бюджет.</p>
+    <p className="muted">Это предварительные оценки ИИ. Недостающие статьи отмечены для переноса. Выбор можно изменить.</p>
     <ul className="resource-list">{estimates.map(entry=><li key={entry.category}>
       <Toggle label={categories[entry.category]} checked={selected.includes(`estimate:${entry.category}`)} change={checked=>toggle(`estimate:${entry.category}`,checked)}/>
       <p>{previewDays===null&&entry.daily_minimum!=null

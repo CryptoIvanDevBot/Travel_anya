@@ -561,6 +561,33 @@ def test_season_plan_requires_cited_articles_and_distinct_months(pair, monkeypat
     result = owner.post(prefix+"/ai", json=payload).json()
     assert result["season_plan"] == {**plan, "sources":[source]}
     assert result["draft"]["links"][0]["url"] == source
+    requests = []
+
+    def combined_completion(url, payload, headers):
+        requests.append(payload)
+        assert "budget_categories" in payload["messages"][0]["content"]
+        assert "сезонности" in payload["plugins"][0]["search_prompt"]
+        response = completion(url, payload, headers)
+        message = response["choices"][0]["message"]
+        message["content"] = json.dumps({
+            "season_plan": plan, "days": 14, "summary": "Не переносить",
+            "budget_estimates": [
+                {"category":"food", "minimum":120, "maximum":180, "currency":"THB", "basis":"day_person"},
+                {"category":"stay", "minimum":800, "maximum":1500, "currency":"THB", "basis":"night_person"},
+            ],
+        })
+        return response
+
+    monkeypatch.setattr(ai, "request_json", combined_completion)
+    combined = owner.post(prefix+"/ai", json={**payload, "section":"season_budget", "budget_categories":["food"],
+                                              "preserve_days":True, "days":7})
+    assert combined.status_code == 200
+    combined = combined.json()
+    assert combined["season_plan"]["sources"] == [source]
+    assert set(combined["draft"]) == {"links"}
+    assert [(row["category"], row["minimum"]) for row in combined["budget_estimates"]] == [("food", "840")]
+    assert len(requests) == 1
+    monkeypatch.setattr(ai, "request_json", completion)
     plan["sources"] = ["https://example.org/unknown"]
     result = owner.post(prefix+"/ai", json=payload).json()
     assert result["draft"] == {} and result["skipped"] == ["season_plan"]

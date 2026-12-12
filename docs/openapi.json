@@ -2979,10 +2979,46 @@
               "transport",
               "attractions",
               "budget",
+              "season_budget",
               "routes"
             ],
             "title": "Section",
             "default": "all"
+          },
+          "budget_categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "flights",
+                    "stay",
+                    "food",
+                    "transport",
+                    "car",
+                    "tours",
+                    "fun",
+                    "insurance",
+                    "visa",
+                    "shopping",
+                    "other",
+                    "reserve",
+                    "trip_total"
+                  ]
+                },
+                "type": "array",
+                "maxItems": 13
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Categories"
+          },
+          "preserve_days": {
+            "type": "boolean",
+            "title": "Preserve Days",
+            "default": false
           }
         },
         "additionalProperties": false,

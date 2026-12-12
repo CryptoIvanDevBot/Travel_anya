@@ -69,7 +69,10 @@ export function aiInput(card:Card){
     departure:card.departure,people:card.people,days:card.days,kind:card.types.join(', ').slice(0,150)};
 }
 
-export async function fillDraft(card:Card,section:string,climateKey='',options:{route?:SuggestedRoute|null;month?:number|null;budget?:string;preferences?:string;loadWeather?:boolean}={}):Promise<CardDraft>{
+export async function fillDraft(card:Card,section:string,climateKey='',options:{
+  route?:SuggestedRoute|null;month?:number|null;budget?:string;preferences?:string;loadWeather?:boolean;
+  budgetCategories?:Budget['category'][];preserveDays?:boolean;
+}={}):Promise<CardDraft>{
   const chosen=section==='all'&&card.countries.length===1&&!card.cities.length?options.route:null;
   const cities=chosen?await routePlaces(chosen,card.countries[0]):card.cities;
   const duration=card.days??chosen?.days??null;
@@ -80,6 +83,7 @@ export async function fillDraft(card:Card,section:string,climateKey='',options:{
   const requestAi=()=>api<AiResult>('/ai',json('POST',{
     ...aiInput(card),cities:cities.map(city=>city.name),days:duration,month:options.month??null,
     budget:options.budget??'',preferences:options.preferences??'',section,
+    budget_categories:options.budgetCategories,preserve_days:options.preserveDays,
   }));
   const enrich=async (result:AiResult)=>{
     const links=newArticleLinks(card.links,result.draft.links??[]);
@@ -92,7 +96,7 @@ export async function fillDraft(card:Card,section:string,climateKey='',options:{
     return {...result.draft,links:links.length?links:undefined};
   };
   const whole=section==='all', publicOnly=section==='public';
-  if(!whole&&!publicOnly&&section!=='seasons'){
+  if(!whole&&!publicOnly&&!['seasons','season_budget'].includes(section)&&!(section==='budget'&&options.preserveDays)){
     const result=await requestAi();
     return {...result,draft:await enrich(result)};
   }
