@@ -1568,6 +1568,27 @@
               "default": false,
               "title": "Country Only"
             }
+          },
+          {
+            "name": "exclude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "maxItems": 12
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exclude"
+            }
           }
         ],
         "requestBody": {
@@ -1579,6 +1600,42 @@
               }
             }
           }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/places/spot-photos": {
+      "post": {
+        "summary": "Spot Photos",
+        "operationId": "spot_photos_api_v1_places_spot_photos_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpotPhotoRequest"
+              }
+            }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -3090,6 +3147,16 @@
             "title": "Photo",
             "default": ""
           },
+          "photo_credit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Credit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "lat": {
             "anyOf": [
               {
@@ -3177,6 +3244,33 @@
           "name"
         ],
         "title": "Spot"
+      },
+      "SpotPhotoRequest": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string",
+              "maxLength": 150,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Names"
+          },
+          "country": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Country",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "names"
+        ],
+        "title": "SpotPhotoRequest"
       },
       "Transport": {
         "properties": {

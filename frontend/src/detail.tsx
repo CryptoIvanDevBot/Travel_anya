@@ -1,11 +1,12 @@
 import {lazy, Suspense, useState, type FormEvent, type ReactNode} from 'react';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {ArrowDown, ArrowUp, CalendarDays, Clock3, ExternalLink, ImagePlus, MapPin, Pencil, Send, Star, Trash2, Users, Wallet} from 'lucide-react';
+import {ArrowDown, ArrowUp, CalendarDays, ChevronDown, Clock3, ExternalLink, ImagePlus, MapPin, Pencil, Send, Star, Trash2, Users, Wallet} from 'lucide-react';
 import {Dialog, Empty, ErrorText, Field, PageTitle, Skeleton, StatusChip} from './common';
 import {CardImage, FavoriteButton} from './library';
 import {actualLabel,api,budgetLabel,cardPlaces,categories,countriesFor,criteria,date,fullMonths,hasBudget,json,linkTypes,months,quality,rub,seasonLabel,tripDate,type Comment,type Destination,type HistoryEvent,type Totals,type User,type Vote} from './data';
 import {cardLabels} from './editor';
+import {calendarSeason,findSpotPhotos} from './fill';
 
 const DetailMap=lazy(()=>import('./world').then(module=>({default:module.DetailMap})));
 const actions:Record<string,string>={created:'добавил(а) направление',edited:'изменил(а) карточку',deleted:'переместил(а) в корзину',restored:'восстановил(а) карточку',rated:'поставил(а) оценку',commented:'оставил(а) комментарий',comment_edited:'изменил(а) комментарий',photos:'обновил(а) фотографии',imported:'импортировал(а) направление'};
@@ -40,17 +41,24 @@ function Scores({item,user}:{item:Destination;user:User}){
 function Overview({item,user}:{item:Destination;user:User}){
   const transport=item.transport;
   const hasTransport=Object.entries(transport).some(([,value])=>Array.isArray(value)?value.length:Boolean(value));
+  const country=countriesFor(item)[0]??'';
+  const photos=useQuery({queryKey:['spot-photos',item.id,item.version,country],
+    queryFn:()=>findSpotPhotos(item.attractions,country),enabled:item.attractions.some(spot=>spot.name&&!spot.photo),staleTime:86400000});
+  const spots=item.attractions.map(spot=>!spot.photo&&photos.data&&Object.prototype.hasOwnProperty.call(photos.data,spot.name)?{...spot,...photos.data[spot.name]}:spot);
+  const seasons=(item.climate_place?calendarSeason(item.seasons):undefined)??item;
   return <div className="detail-sections">
     <Section title="О направлении"><p className="long-text">{item.summary||'Описание пока не добавлено.'}</p>
       {item.why&&<><h3>Почему хотим поехать</h3><p className="long-text">{item.why}</p></>}{item.features&&<><h3>Особенности</h3><p className="long-text">{item.features}</p></>}
       <div className="pill-row">{item.types.map((tag,index)=><span className="pill" key={index}>{tag}</span>)}</div>
     </Section>
     <Section title="Когда ехать"><div className="month-grid">{item.seasons.map((entry,index)=><div className={`quality-${entry.quality}`} key={index} aria-label={`${fullMonths[index]}: ${quality[entry.quality]}`} title={`${quality[entry.quality]}${entry.rain?` · Осадки: ${entry.rain}`:''}`}><b>{months[index]}</b><span>{entry.temp!==null?`${entry.temp}°`:'—'}</span><small>{entry.rain}</small></div>)}</div>
-      {(item.high_season||item.low_season)&&<p>{item.high_season&&`Высокий сезон · ${item.high_season}`}{item.high_season&&item.low_season&&' / '}{item.low_season&&`Низкий сезон · ${item.low_season}`}</p>}
-      <p className="long-text muted">{item.season_notes||'Температура и осадки отражают приблизительные климатические условия.'}</p>
+      {(seasons.high_season||seasons.low_season)&&<p>{seasons.high_season&&`Высокий сезон · ${seasons.high_season}`}{seasons.high_season&&seasons.low_season&&' / '}{seasons.low_season&&`Низкий сезон · ${seasons.low_season}`}</p>}
+      <p className="long-text muted">{seasons.season_notes||'Температура и осадки отражают приблизительные климатические условия.'}</p>
     </Section>
     {cardPlaces(item).some(place=>place.lat!==null)||(cardPlaces(item).length===0&&item.lat!==null)?<Section title="Места на карте"><Suspense fallback={<p>Загружаем карту…</p>}><DetailMap item={item}/></Suspense></Section>:null}
-    <Section title="Что посмотреть">{item.attractions.length?<div className="spot-list">{item.attractions.map((spot,index)=><article key={index}>{spot.photo&&<img src={spot.photo} alt="" loading="lazy"/>}<div><h3>{spot.name}</h3>{spot.price!==null&&<p className="muted">{rub(spot.price)}</p>}<p className="long-text">{spot.description}</p><div className="external-links">{spot.website&&<Ext url={spot.website}>Сайт</Ext>}{spot.map&&<Ext url={spot.map}>Карта</Ext>}{spot.source&&<Ext url={spot.source}>Источник</Ext>}</div></div></article>)}</div>:<p className="muted">Места пока не добавлены.</p>}
+    <Section title="Что посмотреть">{spots.length?<div className="spot-list">{spots.map((spot,index)=><article key={index}>
+      {spot.photo&&<figure><img src={spot.photo} alt={spot.name} loading="lazy"/>{spot.photo_credit&&<figcaption><a href={spot.photo_credit.source} target="_blank" rel="noreferrer">{spot.photo_credit.author||'Wikimedia Commons'} · {spot.photo_credit.license}</a></figcaption>}</figure>}
+      <div><h3>{spot.name}</h3>{spot.price!==null&&<p className="muted">{rub(spot.price)}</p>}<p className="long-text">{spot.description}</p><div className="external-links">{spot.website&&<Ext url={spot.website}>Сайт</Ext>}{spot.map&&<Ext url={spot.map}>Карта</Ext>}{spot.source&&<Ext url={spot.source}>Источник</Ext>}</div></div></article>)}</div>:<p className="muted">Места пока не добавлены.</p>}
     </Section>
     <Section title="Транспорт и документы">{hasTransport?<dl className="detail-data">
       {Object.entries({route:'Как добраться',airports:'Аэропорты',local:'Транспорт',travel_time:'Время в пути',visa:'Виза',documents:'Документы',checked:'Проверено'}).map(([key,label])=>{const value=transport[key as keyof typeof transport];return typeof value==='string'&&value?<div key={key}><dt>{label}</dt><dd className="long-text">{value}</dd></div>:null;})}
@@ -58,7 +66,9 @@ function Overview({item,user}:{item:Destination;user:User}){
       {transport.verify_visa&&<div><dt>Визы и документы</dt><dd className="message warning">Требуется дополнительная проверка.</dd></div>}
       {!!transport.sources.length&&<div><dt>Источники</dt><dd className="external-links">{transport.sources.map((url,index)=><Ext key={index} url={url}>{url}</Ext>)}</dd></div>}
     </dl>:<p className="muted">Данные о маршруте и документах пока не добавлены.</p>}</Section>
-    <Section title="Полезные ссылки">{item.links.length?<ul className="resource-list">{item.links.map((link,index)=><li key={index}><Ext url={link.url}>{link.name}</Ext><span className="pill">{linkTypes[link.category]}</span>{link.notes&&<p>{link.notes}</p>}</li>)}</ul>:<p className="muted">Пока нет сохранённых ссылок.</p>}</Section>
+    <details className="panel content-panel collapsible-links"><summary><h2>Полезные ссылки · {item.links.length}</h2><ChevronDown size={18}/></summary>
+      {item.links.length?<ul className="resource-list">{item.links.map((link,index)=><li key={index}><Ext url={link.url}>{link.name}</Ext><span className="pill">{linkTypes[link.category]}</span>{link.notes&&<p>{link.notes}</p>}</li>)}</ul>:<p className="muted">Пока нет сохранённых ссылок.</p>}
+    </details>
     <Scores key={item.id} item={item} user={user}/>
   </div>;
 }

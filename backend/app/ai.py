@@ -140,7 +140,7 @@ def draft_value(key, value, references):
         return routes or None
     if key != "attractions":
         return value
-    excluded = ("photo", "lat", "lon", "priority", "visited", "notes")
+    excluded = ("photo", "photo_credit", "lat", "lon", "priority", "visited", "notes")
 
     def clean(item):
         if not isinstance(item, dict) or not isinstance(item.get("source"), str) or item["source"] not in references:

@@ -1,6 +1,7 @@
 import json
 import re
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from html import unescape
 from pathlib import Path
@@ -8,10 +9,11 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import Field
 
 from .auth import Current
 from .db import now
-from .schemas import Credit, Place, Season
+from .schemas import Credit, Input, Place, Required, Season, Short, Url
 
 router = APIRouter(prefix="/places")
 country_rows = json.loads(Path(__file__).with_name("countries.json").read_text())
@@ -151,7 +153,7 @@ non_photo = re.compile(
     re.I,
 )
 
-def first_photo(response):
+def first_photo(response, excluded=()):
     pages = response.get("query", {}).get("pages", [])
     for file in sorted(pages, key=lambda page: page.get("index", 0)):
         if non_photo.search(file.get("title", "").replace("_", " ")):
@@ -165,27 +167,30 @@ def first_photo(response):
             return meta.get(key, {}).get("value", "")
 
         image = info.get("thumburl") or info.get("url")
-        if image and attr("LicenseShortName") and info.get("descriptionurl"):
+        if image and image not in excluded and attr("LicenseShortName") and info.get("descriptionurl"):
             credit = Credit(author=cleaned(attr("Artist"))[:500], license=cleaned(attr("LicenseShortName"))[:150],
                             license_url=attr("LicenseUrl"), source=info["descriptionurl"])
             return {"cover": image, "cover_credit": credit}
     return None
 
+def commons_search(query, excluded=()):
+    response = public_json(commons_api, {**image_query, "generator": "search", "gsrnamespace": 6,
+                                        "gsrlimit": 12, "gsrsearch": query})
+    if response.get("error"):
+        raise ValueError("Commons search failed")
+    return first_photo(response, excluded)
+
 @lru_cache(maxsize=128)
-def wikimedia_cover(name, country, country_only=False):
+def wikimedia_cover(name, country, country_only=False, excluded=()):
     if country_only:
         official = find_country(name)
         english = next((row["english"] for row in country_rows if official and row["code"] == official.code), name)
         search_name = re.sub(r'["\\]', "", english)
         for query in (f'deepcat:"Featured pictures of {search_name}" filetype:bitmap',
                       f'"{search_name}" (landscape OR panorama OR landmark) filetype:bitmap'):
-            response = public_json(commons_api, {**image_query, "generator": "search", "gsrnamespace": 6,
-                                                "gsrlimit": 12, "gsrsearch": query})
-            photo = first_photo(response)
+            photo = commons_search(query, excluded)
             if photo:
                 return photo
-        if response.get("error"):
-            raise ValueError("Commons search failed")
         return None
     for language in ("ru", "en"):
         titles = [name, f"{name}, {country}"] if country and country != name else [name]
@@ -197,18 +202,41 @@ def wikimedia_cover(name, country, country_only=False):
         for page in response.get("query", {}).get("pages", []):
             if "disambiguation" in page.get("pageprops", {}) or not page.get("pageimage"):
                 continue
-            photo = first_photo(public_json(commons_api, {**image_query, "titles": f"File:{page['pageimage']}"}))
+            photo = first_photo(public_json(commons_api, {**image_query, "titles": f"File:{page['pageimage']}"}), excluded)
             if photo:
                 return photo
-    return None
+    name = re.sub(r'["\\]', "", name)
+    country = re.sub(r'["\\]', "", country)
+    location = f' "{country}"' if country and country != name else ""
+    return commons_search(f'"{name}"{location} filetype:bitmap', excluded)
 
 @router.post("/cover")
-def cover(place: Place, member: Current, country_only: bool = False):
+def cover(place: Place, member: Current, country_only: bool = False,
+          exclude: Annotated[list[Url] | None, Query(max_length=12)] = None):
     try:
         is_country = country_only or (not place.country and not place.id and find_country(place.name) is not None)
-        result = wikimedia_cover(place.name, place.country, is_country)
+        result = wikimedia_cover(place.name, place.country, is_country, tuple(exclude or ()))
     except (httpx.HTTPError, ValueError, KeyError) as error:
         raise HTTPException(503, "Wikimedia Commons временно недоступен") from error
     if not result:
         raise HTTPException(404, "Подходящее фото не найдено. Можно указать ссылку вручную.")
     return result
+
+class SpotPhotoRequest(Input):
+    names: list[Required] = Field(min_length=1, max_length=12)
+    country: Short = ""
+
+@lru_cache(maxsize=256)
+def spot_photo(name, country):
+    try:
+        cover = wikimedia_cover(name, country)
+    except (httpx.HTTPError, ValueError, KeyError):
+        return None
+    return {"photo": cover["cover"], "photo_credit": cover["cover_credit"]} if cover else None
+
+@router.post("/spot-photos")
+def spot_photos(data: SpotPhotoRequest, member: Current):
+    names = list(dict.fromkeys(data.names))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = pool.map(lambda name: spot_photo(name, data.country), names)
+        return {name: photo for name, photo in zip(names, results) if photo}

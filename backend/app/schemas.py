@@ -84,6 +84,7 @@ class Spot(Input):
     name: Required
     description: Long = ""
     photo: Url = ""
+    photo_credit: Credit | None = None
     lat: Lat | None = None
     lon: Lon | None = None
     price: Money | None = None

@@ -338,6 +338,8 @@ def test_country_cover_skips_flag(pair, monkeypatch):
         return {"query": {"pages": [
             {"title": "File:Flag of China.jpg", "imageinfo": [dict(info, thumburl="https://upload.wikimedia.org/flag.jpg")], "index": 1},
             {"title": "File:Great Wall landscape.jpg", "imageinfo": [info], "index": 2},
+            {"title": "File:China mountain landscape.jpg", "imageinfo": [
+                dict(info, thumburl="https://upload.wikimedia.org/mountain.jpg")], "index": 3},
         ]}}
 
     monkeypatch.setattr(places, "public_json", public_json)
@@ -347,8 +349,28 @@ def test_country_cover_skips_flag(pair, monkeypatch):
         assert result.status_code == 200
         assert result.json()["cover"] == "https://upload.wikimedia.org/example.jpg"
         assert result.json()["cover_credit"]["author"] == "Photographer"
+        alternate = owner.post(prefix+"/places/cover", params={"country_only": "true", "exclude": result.json()["cover"]},
+                               json={"name": "Китай", "code": "CN"})
+        assert alternate.status_code == 200
+        assert alternate.json()["cover"] == "https://upload.wikimedia.org/mountain.jpg"
     finally:
         places.wikimedia_cover.cache_clear()
+
+def test_spot_photos_return_image_credits(pair, monkeypatch):
+    owner, _ = pair
+    credit = places.Credit(author="Photographer", license="CC BY", source="https://commons.wikimedia.org/wiki/File:Wall.jpg")
+    monkeypatch.setattr(places, "wikimedia_cover", lambda name, country: {
+        "cover":"https://upload.wikimedia.org/wall.jpg", "cover_credit":credit,
+    } if (name, country) == ("Великая Китайская стена", "Китай") else None)
+    places.spot_photo.cache_clear()
+    try:
+        result = owner.post(prefix+"/places/spot-photos",
+                            json={"names":["Великая Китайская стена","Неизвестное место"], "country":"Китай"})
+        assert result.status_code == 200
+        assert set(result.json()) == {"Великая Китайская стена"}
+        assert result.json()["Великая Китайская стена"]["photo_credit"]["license"] == "CC BY"
+    finally:
+        places.spot_photo.cache_clear()
 
 
 def test_same_name_cities_keep_admin_areas_and_coordinates(pair, monkeypatch):

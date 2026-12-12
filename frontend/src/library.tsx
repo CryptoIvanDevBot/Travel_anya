@@ -3,6 +3,7 @@ import {Link} from 'react-router-dom';
 import {useMutation,useQueryClient} from '@tanstack/react-query';
 import {ArrowDownWideNarrow, ArrowRight, CalendarDays, Check, ChevronDown, Compass, Heart, LayoutGrid, List, MapPin, Mountain, Plus, Search, SlidersHorizontal, Wallet, X} from 'lucide-react';
 import {Dialog, Empty, ErrorText, Field, Options, PageTitle, Skeleton, StatusChip} from './common';
+import {BatchFill} from './batch-fill';
 import {actualLabel,api,budgetLabel,countriesFor,fullMonths,initialFilters,json,seasonLabel,statuses,tripDate,useList,useStored,type Destination,type Filters,type User} from './data';
 
 export function FilterControls({filters,set,entries,mode='library'}:{filters:Filters;set:(value:Filters)=>void;entries:Destination[];mode?:'library'|'map'|'calendar'}){
@@ -101,7 +102,7 @@ export function Library({user,selection,toggle,mode='all'}:{user:User;selection:
   const add=<Link className="button primary" to="/destinations/new"><Plus size={19}/> Добавить направление</Link>;
   return <>
     {mode==='all'?<>
-      <div className="library-header"><div><p>Наша библиотека</p><h1>Направления</h1></div>{add}</div>
+      <div className="library-header"><div><p>Наша библиотека</p><h1>Направления</h1></div><div className="title-actions"><BatchFill items={all}/>{add}</div></div>
       <section className="travel-hero">
         <div className="hero-copy"><span><Compass size={16}/> Привет, {user.name}!</span><h2>Куда поедем дальше?</h2><p>Собирайте места, о которых мечтаете, и планируйте<br className="desktop-break"/> следующее путешествие вместе.</p></div>
         <a className="hero-map" href="#library" aria-label="К списку направлений"><ChevronDown size={17}/></a>
