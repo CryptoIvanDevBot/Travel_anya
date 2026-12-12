@@ -69,7 +69,7 @@ export function aiInput(card:Card){
     departure:card.departure,people:card.people,days:card.days,kind:card.types.join(', ').slice(0,150)};
 }
 
-export async function fillDraft(card:Card,section:string,climateKey='',options:{route?:SuggestedRoute|null;month?:number|null;budget?:string;preferences?:string}={}):Promise<CardDraft>{
+export async function fillDraft(card:Card,section:string,climateKey='',options:{route?:SuggestedRoute|null;month?:number|null;budget?:string;preferences?:string;loadWeather?:boolean}={}):Promise<CardDraft>{
   const chosen=section==='all'&&card.countries.length===1&&!card.cities.length?options.route:null;
   const cities=chosen?await routePlaces(chosen,card.countries[0]):card.cities;
   const duration=card.days??chosen?.days??null;
@@ -99,9 +99,10 @@ export async function fillDraft(card:Card,section:string,climateKey='',options:{
   const weatherPlaces=locations.filter(candidate=>candidate.lat!==null&&candidate.lon!==null);
   const preferredWeather=climateKey||(card.climate_place?placeKey(card.climate_place):'');
   const weatherPlace=weatherPlaces.find(candidate=>placeKey(candidate)===preferredWeather)??weatherPlaces[0];
+  const loadWeather=options.loadWeather!==false;
   const [aiReply,photoReply,weatherReply]=await Promise.allSettled([
     publicOnly?null:requestAi(),(whole||publicOnly)&&!card.cover?requestPhoto():null,
-    weatherPlace?requestClimate(weatherPlace):null,
+    loadWeather&&weatherPlace?requestClimate(weatherPlace):null,
   ]);
   const warnings=[];
   if(aiReply.status==='rejected'){
@@ -109,7 +110,7 @@ export async function fillDraft(card:Card,section:string,climateKey='',options:{
   }
   if(photoReply.status==='rejected') warnings.push('Подобрать обложку не удалось.');
   if(weatherReply.status==='rejected') warnings.push(`Не удалось загрузить погоду для места «${weatherPlace.name}».`);
-  if(!weatherPlace) warnings.push('Для погоды выберите населённый пункт или страну с координатами из подсказок.');
+  if(loadWeather&&!weatherPlace) warnings.push('Для погоды выберите населённый пункт или страну с координатами из подсказок.');
   const result=aiReply.status==='fulfilled'&&aiReply.value?aiReply.value:{draft:{}};
   const photo=photoReply.status==='fulfilled'?photoReply.value:null;
   const weather=weatherReply.status==='fulfilled'?weatherReply.value:null;
