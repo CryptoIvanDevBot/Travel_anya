@@ -48,6 +48,10 @@ function requestCover(place:Place,countryOnly:boolean){
   return api<{cover:string;cover_credit:Credit}>(`/places/cover?country_only=${countryOnly}`,json('POST',place));
 }
 
+function requestClimate(place:Place){
+  return api<{seasons:Season[];period:string}>('/places/climate',json('POST',place));
+}
+
 function Collection<T>({items,change,blank,label,render,ordered=false}:{items:T[];change:(items:T[])=>void;blank:T;label:string;render:(item:T,change:(item:T)=>void)=>ReactNode;ordered?:boolean}){
   const move=(index:number,delta:number)=>{
     const next=[...items];[next[index],next[index+delta]]=[next[index+delta],next[index]];change(next);
@@ -124,6 +128,10 @@ function JournalForm({value,change}:{value:Journal;change:(value:Journal)=>void}
 
 type SuggestedRoute = {title:string;cities:string[];days:number;description:string};
 type AiResult = {draft:Partial<Card>&{routes?:SuggestedRoute[]};skipped?:string[];missing_budget?:Budget['category'][]};
+type CardDraft = AiResult&{climate?:{place:Place;period:string};warnings?:string[]};
+
+const draftEntries=(draft:CardDraft['draft'])=>Object.entries(draft).filter(([key,value])=>!['cover_credit','budget','routes'].includes(key)&&value!==undefined);
+const draftKeys=(draft:CardDraft['draft'])=>[...draftEntries(draft).map(([key])=>key),...(draft.budget??[]).map(entry=>`budget:${entry.category}`)];
 
 function newArticleLinks(current:Resource[],articles:Resource[]){
   const key=(url:string)=>url.trim().split('#')[0].replace(/\/$/,'');
@@ -147,7 +155,7 @@ async function routePlaces(route:SuggestedRoute,country:Place):Promise<Place[]>{
   }));
 }
 
-function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:string;close:()=>void;apply:(value:Partial<Card>)=>void}){
+function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initialSection:string;climateKey:string;close:()=>void;apply:(value:Partial<Card>,climatePeriod?:string)=>void}){
   const [section,setSection]=useState(initialSection);
   const [month,setMonth]=useState<number|null>(null);
   const [goal,setGoal]=useState('');
@@ -156,6 +164,7 @@ function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:st
   const [selected,setSelected]=useState<string[]>([]);
   const hasPlaces=cardPlaces(card).length>0;
   const webSearch=['all','transport','attractions','budget'].includes(section);
+  const photoAndWeather=section==='public';
   const canSuggestRoute=section==='all'&&card.countries.length===1&&!card.cities.length;
   const payload={
     countries:card.countries.map(place=>place.name),cities:card.cities.map(place=>place.name),
@@ -165,29 +174,52 @@ function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:st
     mutationFn:()=>api<AiResult>('/ai',json('POST',{...payload,section:'routes'})),
     onSuccess:()=>{setRoute(null);mutation.reset();setSelected([]);},
   });
-  const mutation=useMutation({mutationFn:async ():Promise<AiResult>=>{
+  const mutation=useMutation({mutationFn:async ():Promise<CardDraft>=>{
     const chosen=canSuggestRoute?route:null;
     const cities=chosen?await routePlaces(chosen,card.countries[0]):card.cities;
     const duration=card.days??chosen?.days??null;
     const place=cities[0]??cardPlaces(card)[0];
     const requestPhoto=()=>requestCover(place,!cities.length);
     if(section==='cover') return {draft:await requestPhoto()};
-    const completion=api<AiResult>('/ai',json('POST',{
+    const requestAi=()=>api<AiResult>('/ai',json('POST',{
       ...payload,cities:cities.map(city=>city.name),days:duration,section,
     }));
-    const [result,photo]=await Promise.all([completion,section==='all'&&!card.cover?requestPhoto().catch(()=>null):null]);
-    const links=newArticleLinks(card.links,result.draft.links??[]);
-    const draft={...result.draft,...photo,...(chosen?{cities,days:duration}:{}),links:links.length?links:undefined};
-    return {...result,draft};
-  },onSuccess:({draft})=>setSelected([
-    ...(draft.links?.length?['links']:[]),
-    ...(draft.cities?.length?['cities',...(card.days===null&&draft.days?['days']:[])]:[]),
-  ])});
-  const proposed=Object.entries(mutation.data?.draft??{}).filter(([key,value])=>key!=='cover_credit'&&key!=='budget'&&value!==undefined);
+    const mergeLinks=(result:AiResult)=>{
+      const links=newArticleLinks(card.links,result.draft.links??[]);
+      return {...result.draft,links:links.length?links:undefined};
+    };
+    if(section!=='all'&&!photoAndWeather){
+      const result=await requestAi();
+      return {...result,draft:mergeLinks(result)};
+    }
+    const weatherPlaces=(cities.length?cities:card.countries).filter(candidate=>candidate.lat!==null&&candidate.lon!==null);
+    const preferredWeather=climateKey||(card.climate_place?placeKey(card.climate_place):'');
+    const weatherPlace=weatherPlaces.find(candidate=>placeKey(candidate)===preferredWeather)??weatherPlaces[0];
+    const [aiReply,photoReply,weatherReply]=await Promise.allSettled([
+      photoAndWeather?null:requestAi(),card.cover?null:requestPhoto(),weatherPlace?requestClimate(weatherPlace):null,
+    ]);
+    const warnings=[];
+    if(aiReply.status==='rejected'){
+      warnings.push(aiReply.reason instanceof Error?aiReply.reason.message:'Не удалось получить ответ от ИИ.');
+    }
+    if(photoReply.status==='rejected') warnings.push('Подобрать обложку не удалось.');
+    if(weatherReply.status==='rejected') warnings.push(`Не удалось загрузить погоду для места «${weatherPlace.name}».`);
+    if(!weatherPlace) warnings.push('Для погоды выберите населённый пункт или страну с координатами из подсказок.');
+    const result=aiReply.status==='fulfilled'&&aiReply.value?aiReply.value:{draft:{}};
+    const photo=photoReply.status==='fulfilled'?photoReply.value:null;
+    const weather=weatherReply.status==='fulfilled'?weatherReply.value:null;
+    return {
+      ...result,warnings,
+      draft:{...mergeLinks(result),...photo,...(weather?{seasons:weather.seasons}:{}),...(chosen?{cities,days:duration}:{})},
+      climate:weather?{place:weatherPlace,period:weather.period}:undefined,
+    };
+  },onSuccess:({draft})=>setSelected(section==='all'||photoAndWeather?draftKeys(draft):draft.links?.length?['links']:[])});
+  const proposed=draftEntries(mutation.data?.draft??{});
   const skipped=mutation.data?.skipped??[];
   const planned=mutation.data?.draft.budget??[];
   const missing=mutation.data?.missing_budget??[];
-  const selectable=[...proposed.map(([key])=>key),...planned.map(entry=>`budget:${entry.category}`)];
+  const selectable=draftKeys(mutation.data?.draft??{});
+  const climate=mutation.data?.climate;
   const toggle=(key:string,checked:boolean)=>setSelected(current=>checked?[...current,key]:current.filter(item=>item!==key));
   const useDraft=()=>{
     const fields:Partial<Card>=Object.fromEntries(proposed.filter(([key])=>selected.includes(key)));
@@ -197,14 +229,17 @@ function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:st
       fields.cover_credit=mutation.data?.draft.cover_credit??null;
       fields.cover_override=true;
     }
-    apply(fields);
+    if(fields.seasons&&climate) fields.climate_place=climate.place;
+    apply(fields,fields.seasons?climate?.period:undefined);
   };
-  return <Dialog title="Заполнить с помощью ИИ" close={close}><div className="form-grid">
+  const title=photoAndWeather?'Заполнить фото и погоду':section==='all'?'Заполнить карточку':'Заполнить с помощью ИИ';
+  const generateLabel=photoAndWeather?'Подобрать фото и погоду':section==='all'?(route?'Заполнить по маршруту':'Заполнить всю карточку'):mutation.isSuccess?'Сгенерировать снова':'Сгенерировать';
+  return <Dialog title={title} close={close}>{!photoAndWeather&&<div className="form-grid">
     <Select label="Раздел" values={{all:'Вся карточка',overview:'О направлении',cover:'Обложка',seasons:'Сезонность',transport:'Транспорт и документы',attractions:'Достопримечательности',budget:'Бюджет'}} value={section} disabled={mutation.isPending||routes.isPending} change={value=>{setSection(value);mutation.reset();setSelected([]);}}/>
     {section!=='cover'&&<><Field label="Месяц поездки"><select value={month??''} onChange={event=>setMonth(Number(event.target.value)||null)}><option value="">Не выбран</option>{fullMonths.map((value,index)=><option key={value} value={index+1}>{value}</option>)}</select></Field>
     <Text label="Желаемый бюджет" value={goal} onChange={setGoal}/></>}
     {canSuggestRoute&&<Field label="Пожелания к маршруту" wide><textarea rows={2} maxLength={150} value={preferences} onChange={event=>setPreferences(event.target.value)} placeholder="Например, природа и поезда, без Шанхая"/></Field>}
-  </div>
+  </div>}
   {canSuggestRoute&&<div>
     <button type="button" className="button ghost" disabled={routes.isPending||mutation.isPending} onClick={()=>routes.mutate()}>{routes.isPending?'Подбираем маршруты…':'Предложить маршруты'}</button>
     <ErrorText error={routes.error}/>
@@ -213,16 +248,20 @@ function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:st
       <p>{option.cities.join(' → ')} · {card.days??option.days} дн.</p><p>{option.description}</p>
     </li>)}</ul>}
   </div>}
-  <button type="button" className="button primary" disabled={!hasPlaces||mutation.isPending||routes.isPending} onClick={()=>mutation.mutate()}><Sparkles size={17}/>{mutation.isPending?'Подготавливаем черновик…':canSuggestRoute?(route?'Заполнить по маршруту':'Заполнить по стране'):mutation.isSuccess?'Сгенерировать снова':'Сгенерировать'}</button>
+  <button type="button" className="button primary" disabled={!hasPlaces||mutation.isPending||routes.isPending} onClick={()=>mutation.mutate()}>{!photoAndWeather&&<Sparkles size={17}/>} {mutation.isPending?'Подготавливаем черновик…':generateLabel}</button>
   {!hasPlaces&&<p className="muted">Укажите страну или город.</p>}
   {webSearch&&<p className="muted">Для этого раздела OpenRouter ищет статьи. Стоимость поиска входит в списание с баланса.</p>}
   <ErrorText error={mutation.error}/>
+  {mutation.data?.warnings?.map(warning=><p key={warning} className="message warning" role="status">{warning}</p>)}
   {skipped.length>0&&<p className="message warning" role="status">Пропущенные поля из-за неверного формата: {skipped.map(key=>cardLabels[key]??key).join(', ')}.</p>}
   {!!selectable.length&&<button className="button ghost" type="button" onClick={()=>setSelected(selectable.every(key=>selected.includes(key))?[]:selectable)}>{selectable.every(key=>selected.includes(key))?'Снять выбор':'Выбрать все изменения'}</button>}
   <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>toggle(key,checked)}/>
     {key==='cover'&&typeof value==='string'?<img src={value} alt="Предложенная обложка" loading="lazy"/>
       :key==='links'?<ul className="resource-list">{(value as Resource[]).map(link=><li key={link.url}><a href={link.url} target="_blank" rel="noreferrer">{link.name}</a></li>)}</ul>
       :key==='cities'?<p>{(value as Place[]).map(place=>place.name).join(' → ')}</p>
+      :key==='seasons'&&climate?<details><summary>{climate.place.name} · Open-Meteo · {climate.period}</summary>
+        <ul className="resource-list">{(value as Season[]).map((entry,index)=><li key={index}><b>{fullMonths[index]}</b> · {quality[entry.quality]}{entry.temp!==null&&` · ${entry.temp} °C`}{entry.rain&&` · ${entry.rain}`}</li>)}</ul>
+      </details>
       :<pre>{typeof value==='string'?value:JSON.stringify(value,null,2)}</pre>}
     {key==='transport'&&!(value as Transport).sources.length&&<p className="muted">Проверьте транспорт перед поездкой. Источники для этого раздела не подтверждены.</p>}
   </div>)}</div>
@@ -267,7 +306,7 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
   const weatherPlaces=destinations.filter(place=>place.lat!==null&&place.lon!==null);
   const climatePlace=weatherPlaces.length===1?weatherPlaces[0]:weatherPlaces.find(place=>placeKey(place)===climateKey);
   const pickClimate=useMutation({
-    mutationFn:(place:Place)=>api<{seasons:Season[];period:string}>('/places/climate',json('POST',place)),
+    mutationFn:requestClimate,
     onSuccess:(data,place)=>{setCard(current=>({...current,seasons:data.seasons,climate_place:place}));setClimatePeriod(data.period);},
   });
   const pickCover=useMutation({
@@ -296,7 +335,10 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
     } catch(error){setConflictError(error);}
   };
   return <><PageTitle title={initial?'Редактировать направление':'Новое направление'} description="Соберите всё, что пригодится для будущей поездки." back={initial?`/destinations/${initial.id}`:'/'}
-    action={aiStatus.data?.enabled&&<button type="button" className="button ghost" onClick={()=>setAi('all')}><Sparkles size={18}/> Заполнить с помощью ИИ</button>}/>
+    action={<div className="title-actions">
+      {aiStatus.data?.enabled&&<button type="button" className="button ghost" onClick={()=>setAi('all')}><Sparkles size={18}/> Заполнить карточку</button>}
+      <button type="button" className="button ghost" onClick={()=>setAi('public')}>Заполнить фото и погоду</button>
+    </div>}/>
     <form className="edit-form" onSubmit={save}>
       <Section title="О направлении" open><div className="form-grid">
         <Geography card={card} change={locationChange}/>
@@ -353,7 +395,11 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
       <div className="form-actions"><Link className="button ghost" to={initial?`/destinations/${initial.id}`:'/'}>Отмена</Link><button className="button primary" type="submit" disabled={mutation.isPending}><Save size={18}/>{mutation.isPending?'Сохраняем…':'Сохранить направление'}</button></div>
     </form>
     {map&&<Dialog title="Места на карте" close={()=>setMap(false)}><Suspense fallback={<p>Загружаем карту…</p>}><PlaceMap places={destinations}/></Suspense></Dialog>}
-    {ai&&<AiDialog card={card} initialSection={ai} close={()=>setAi(undefined)} apply={value=>{setCard(current=>({...current,...value,links:value.links?[...current.links,...newArticleLinks(current.links,value.links)]:current.links,budget:value.budget?[...value.budget,...current.budget.filter(entry=>entry.actual||!value.budget?.some(draft=>draft.category===entry.category))]:current.budget}));setAi(undefined);}}/>}
+    {ai&&<AiDialog card={card} initialSection={ai} climateKey={climateKey} close={()=>setAi(undefined)} apply={(value,period)=>{
+      setCard(current=>({...current,...value,links:value.links?[...current.links,...newArticleLinks(current.links,value.links)]:current.links,budget:value.budget?[...value.budget,...current.budget.filter(entry=>entry.actual||!value.budget?.some(draft=>draft.category===entry.category))]:current.budget}));
+      if(value.climate_place){setClimateKey(placeKey(value.climate_place));setClimatePeriod(period??'');}
+      setAi(undefined);
+    }}/>}
     {conflict&&<Dialog title="Карточка изменилась" close={()=>setConflict(undefined)}><p>Выберите, какие из ваших правок перенести в актуальную версию. Затем проверьте форму и сохраните её.</p>
       <div className="draft-list">{changedFields.map(key=><div key={key}><Toggle label={cardLabels[key]??key} checked={accepted.includes(key)} change={checked=>setAccepted(values=>checked?[...values,key]:values.filter(value=>value!==key))}/>
       <pre>{JSON.stringify({['Ваша правка']:card[key as keyof Card],['Сохранено сейчас']:conflict[key as keyof Card]},null,2)}</pre></div>)}</div>
