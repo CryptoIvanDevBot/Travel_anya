@@ -186,6 +186,9 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     monkeypatch.setenv("AI_API_KEY", "fixture-key")
     article = "https://source.example/funchal"
     old_article = "https://source.example/old-fares"
+    transit_article = "https://source.example/transit"
+    undated_article = "https://source.example/meals"
+    unused_article = "https://source.example/unused"
     current = (ai.now().date() - timedelta(days=140)).isoformat()
     old = (ai.now().date() - timedelta(days=370)).isoformat()
     food = "Питание — 5 000 ₽ в день на человека."
@@ -229,6 +232,10 @@ def test_openrouter_partial_draft(pair, monkeypatch):
                         "url": article, "title": f"Источник {current}", "content": f"{food} {stay} {flights} {trip_total}"}},
                 {"type": "url_citation", "url_citation": {
                     "url": old_article, "title": "Старый тариф", "published_date": old, "content": transit}},
+                {"type": "url_citation", "url_citation": {"url": transit_article, "title": "Городской транспорт"}},
+                {"type": "url_citation", "url_citation": {"url": undated_article, "title": "Питание",
+                    "snippet": "Питание <b>— 1,5 тыс. рублей</b> в день на чел."}},
+                {"type": "url_citation", "url_citation": {"url": unused_article, "title": "Нерелевантная статья"}},
             ],
         }}]}
 
@@ -242,6 +249,7 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     assert output["draft"]["transport"]["sources"] == [article]
     assert output["draft"]["transport"]["local"] == "Автобусы; Такси"
     assert output["draft"]["links"][0]["url"] == article
+    assert len(output["draft"]["links"]) == 1
     assert output["draft"]["links"][0]["category"] == "article"
     assert output["draft"]["attractions"][0]["website"] == ""
     assert "lat" not in output["draft"]["attractions"][0]
@@ -262,7 +270,7 @@ def test_openrouter_partial_draft(pair, monkeypatch):
                        offer("trip_total", "70001", trip_total, "multi_day_person", source_days=8)]
     result = owner.post(prefix+"/ai", json={"cities": ["Фуншал"], "section": "budget"})
     assert result.status_code == 200
-    assert "budget" not in result.json()["draft"]
+    assert result.json()["draft"] == {} and result.json()["sources"] == []
     assert "transport" in result.json()["missing_budget"]
 
     draft["transport"]["sources"] = ["https://made-up.example"]
@@ -270,6 +278,27 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     assert result["draft"]["transport"]["local"] == "Автобусы; Такси"
     assert result["draft"]["transport"]["visa"] == ""
     assert not result["draft"]["transport"]["sources"]
+
+    # The Exa response may contain only a URL or omit the publication date for an active tariff.
+    transport = offer("transport", "35", "Проездной на день — 35 юаней.", "day_person",
+                      source=transit_article+"?utm_source=provider#fares", source_date=None, currency="CNY")
+    undated_meals = offer("food", "1500", "Питание – 1,5 тыс. рублей в день на чел.", "day_person",
+                          source=undated_article, source_date=None)
+    del transport["maximum"]
+    draft["budget"] = [transport, undated_meals]
+    result = owner.post(prefix+"/ai", json={"cities": ["Фуншал"], "section": "budget", "days": 10}).json()
+    estimates = {row["category"]: row for row in result["draft"]["budget"]}
+    assert estimates["transport"]["minimum"] == estimates["transport"]["maximum"] == "350"
+    assert estimates["transport"]["source"] == transit_article
+    assert "Предварительная оценка ИИ" in estimates["transport"]["notes"]
+    assert estimates["transport"].get("checked") is None
+    assert estimates["food"]["minimum"] == "15000"
+    assert "Дата источника не подтверждена" in estimates["food"]["notes"]
+    assert {link["url"] for link in result["draft"]["links"]} == {transit_article, undated_article}
+
+    draft["budget"] = [{**undated_meals, "source": transit_article}, undated_meals]
+    result = owner.post(prefix+"/ai", json={"cities": ["Фуншал"], "section": "budget", "days": 10}).json()
+    assert result["draft"]["budget"][0]["source"] == undated_article
 
 
 def test_ai_route_suggestions(pair, monkeypatch):

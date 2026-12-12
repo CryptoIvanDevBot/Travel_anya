@@ -213,7 +213,7 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
       draft:{...mergeLinks(result),...photo,...(weather?{seasons:weather.seasons}:{}),...(chosen?{cities,days:duration}:{})},
       climate:weather?{place:weatherPlace,period:weather.period}:undefined,
     };
-  },onSuccess:({draft})=>setSelected(section==='all'||photoAndWeather?draftKeys(draft):draft.links?.length?['links']:[])});
+  },onSuccess:({draft})=>setSelected(section==='all'||section==='budget'||photoAndWeather?draftKeys(draft):draft.links?.length?['links']:[])});
   const proposed=draftEntries(mutation.data?.draft??{});
   const skipped=mutation.data?.skipped??[];
   const planned=mutation.data?.draft.budget??[];
@@ -271,7 +271,9 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
       {entry.daily_minimum!=null&&<span> · {entry.daily_minimum===entry.daily_maximum?entry.daily_minimum:`${entry.daily_minimum}–${entry.daily_maximum}`} {entry.currency} {budgetBasis(entry)}</span>}</p>
     <p>{entry.notes}</p><a href={entry.source} target="_blank" rel="noreferrer">Открыть источник цены</a>
   </li>)}</ul></div>}
-  {missing.length>0&&<p className="message warning" role="status">Без подтверждённой цены за последние 12 месяцев: {missing.map(key=>categories[key]).join(', ')}.</p>}
+  {missing.length>0&&<p className="message warning" role="status">{planned.length
+    ?`Не удалось подобрать цены для категорий: ${missing.map(key=>categories[key]).join(', ')}.`
+    :'В найденных источниках не удалось подобрать цены для сметы. Уточните город или маршрут и попробуйте снова.'}</p>}
   {(proposed.length>0||planned.length>0)&&<button type="button" className="button primary" disabled={!selected.length} onClick={useDraft}>Применить выбранное</button>}</Dialog>;
 }
 
