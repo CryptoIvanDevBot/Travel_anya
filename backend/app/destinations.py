@@ -41,6 +41,9 @@ def units_for(people, days):
     return {"person": people, "group": 1, "day_person": days * people,
             "day_group": days, "night": max(0, days - 1), "trip": 1}
 
+def estimate_periods(item, days):
+    return max(0, days - 1) if item.details.get("estimate_period") == "night" else days
+
 def budget_payload(row, card=None):
     payload = {"category": row.category, "minimum": str(row.minimum), "maximum": str(row.maximum),
                "currency": row.currency, "unit": row.unit, "actual": row.actual, **row.details}
@@ -48,7 +51,8 @@ def budget_payload(row, card=None):
         days = card["days"] or 0
         factor = Decimal(units_for(card["people"], days)[row.unit]) / card["people"]
         if row.details.get("daily_minimum") is not None:
-            low, high = (Decimal(row.details[key]) * days for key in ("daily_minimum", "daily_maximum"))
+            count = estimate_periods(row, days)
+            low, high = (Decimal(row.details[key]) * count for key in ("daily_minimum", "daily_maximum"))
         else:
             low, high = row.minimum * factor, row.maximum * factor
         payload.update(minimum=money(low), maximum=money(high), unit="person")
@@ -77,7 +81,7 @@ def totals(items, card, rates, actual=False):
                 missing_days = True
                 continue
             minimum, maximum = (Decimal(item.details[key]) for key in ("daily_minimum", "daily_maximum"))
-            factor = people * days * Decimal(str(rate))
+            factor = people * estimate_periods(item, days) * Decimal(str(rate))
         else:
             minimum, maximum = item.minimum, item.maximum
             factor = units[item.unit] * Decimal(str(rate))
@@ -161,7 +165,7 @@ def write_card(db, member, card, row=None, action="created"):
     for pos, entry in enumerate(card.budget):
         db.add(Budget(destination_id=row.id, position=pos, category=entry.category, minimum=entry.minimum,
                       maximum=entry.maximum, currency=entry.currency, unit=entry.unit, actual=entry.actual,
-                      details=entry.model_dump(mode="json", include={"notes", "source", "checked", "daily_minimum", "daily_maximum"})))
+                      details=entry.model_dump(mode="json", include={"notes", "source", "checked", "daily_minimum", "daily_maximum", "estimate_period"})))
     record(db, member, row, action, changes)
     return row
 

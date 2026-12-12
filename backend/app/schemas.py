@@ -143,6 +143,7 @@ class BudgetInput(Input):
     actual: bool = False
     daily_minimum: Money | None = None
     daily_maximum: Money | None = None
+    estimate_period: Literal["day", "night"] = "day"
 
     @model_validator(mode="after")
     def check_range(self):

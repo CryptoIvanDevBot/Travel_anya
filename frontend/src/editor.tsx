@@ -53,10 +53,12 @@ function Collection<T>({items,change,blank,label,render,ordered=false}:{items:T[
 
 function atDuration(entry:Budget,days:number|null):Budget {
   if(entry.daily_minimum==null||entry.daily_maximum==null) return entry;
+  const duration=days!==null&&Number.isSafeInteger(days)?days:0;
+  const count=entry.estimate_period==='night'?Math.max(0,duration-1):duration;
   const scale=(value:string)=>{
     const [whole,fraction='']=value.split('.');
     const cents=/^\d+(?:\.\d+)?$/.test(value)?BigInt(whole)*100n+BigInt(fraction.slice(0,2).padEnd(2,'0')):BigInt(Math.round(Number(value)*100));
-    const amount=cents*BigInt(days!==null&&Number.isSafeInteger(days)?days:0);
+    const amount=cents*BigInt(count);
     return `${amount/100n}.${String(amount%100n).padStart(2,'0')}`;
   };
   return {...entry,minimum:scale(entry.daily_minimum),maximum:scale(entry.daily_maximum)};
@@ -74,14 +76,14 @@ function MoneyRows({items,change,days,settings}:{items:Budget[];change:(value:Bu
     average.set(value.category,(average.get(value.category)??0)+amount);
   }
   return <><p className="muted">Суммы за всю поездку на одного человека. Авиабилеты считаются туда и обратно.</p>
-    {days===null&&planned.some(entry=>entry.daily_minimum!=null)&&<p className="message warning">Укажите длительность, чтобы включить дневные оценки в итог.</p>}
+    {days===null&&planned.some(entry=>entry.daily_minimum!=null)&&<p className="message warning">Укажите длительность, чтобы включить ставки за день и ночь в итог.</p>}
     {missing.size>0&&<p className="message warning">Для полного итога укажите курсы {Array.from(missing).join(', ')} в настройках.</p>}
     {average.size>0&&<dl className="detail-data budget-summary">{Array.from(average,([category,amount])=><div key={category}><dt>{categories[category]}</dt><dd>{rub(amount)}</dd></div>)}
       <div><dt>Итого на человека</dt><dd><strong>{rub(Array.from(average.values()).reduce((sum,value)=>sum+value,0))}</strong></dd></div>
     </dl>}
     <Collection items={planned.map(entry=>atDuration(entry,days))} change={values=>change([...values,...items.filter(entry=>entry.actual)])} blank={blankBudget} label="Статья" render={(entry,set)=><>
       <Select label="Категория" values={categories} value={entry.category} change={value=>set({...entry,category:value as Budget['category'],daily_minimum:null,daily_maximum:null})}/>
-      {entry.daily_minimum!=null&&<p className="muted">Авторасчёт по дневной оценке. Ручная правка суммы зафиксирует её.</p>}
+      {entry.daily_minimum!=null&&<p className="muted">Авторасчёт по цене за {entry.estimate_period==='night'?'ночь':'день'}. Ручная правка суммы зафиксирует её.</p>}
       <Field label="Минимум"><input type="number" min="0" step="0.01" value={entry.minimum} onChange={event=>set({...entry,minimum:event.target.value,daily_minimum:null,daily_maximum:null})}/></Field>
       <Field label="Максимум"><input type="number" min="0" step="0.01" value={entry.maximum} onChange={event=>set({...entry,maximum:event.target.value,daily_minimum:null,daily_maximum:null})}/></Field>
       <Text label="Валюта (например, RUB)" value={entry.currency} onChange={currency=>set({...entry,currency})}/>
@@ -110,6 +112,8 @@ function JournalForm({value,change}:{value:Journal;change:(value:Journal)=>void}
   </div>;
 }
 
+type AiResult = {draft:Partial<Card>;skipped?:string[];sources?:{url:string;title:string}[];missing_budget?:Budget['category'][]};
+
 function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:string;close:()=>void;apply:(value:Partial<Card>)=>void}){
   const [section,setSection]=useState(initialSection);
   const [month,setMonth]=useState<number|null>(null);
@@ -117,11 +121,11 @@ function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:st
   const [selected,setSelected]=useState<string[]>([]);
   const hasPlaces=cardPlaces(card).length>0;
   const webSearch=['all','transport','attractions','budget'].includes(section);
-  const mutation=useMutation({mutationFn:async ():Promise<{draft:Partial<Card>;skipped?:string[];sources?:{url:string;title:string}[]}>=>{
+  const mutation=useMutation({mutationFn:async ():Promise<AiResult>=>{
     const place=cardPlaces(card)[0];
     const requestPhoto=()=>api<{cover:string;cover_credit:Credit}>('/places/cover',json('POST',place));
     if(section==='cover') return {draft:await requestPhoto()};
-    const completion=api<{draft:Partial<Card>;skipped?:string[];sources?:{url:string;title:string}[]}>('/ai',json('POST',{
+    const completion=api<AiResult>('/ai',json('POST',{
       countries:card.countries.map(place=>place.name),cities:card.cities.map(place=>place.name),
       departure:card.departure,people:card.people,days:card.days,month,kind:card.types[0]??'',budget:goal,section,
     }));
@@ -129,10 +133,15 @@ function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:st
     const [result,photo]=await Promise.all([completion,requestPhoto().catch(()=>null)]);
     return {...result,draft:{...result.draft,...photo}};
   },onSuccess:()=>setSelected([])});
-  const proposed=Object.entries(mutation.data?.draft??{}).filter(([key])=>key!=='cover_credit');
+  const proposed=Object.entries(mutation.data?.draft??{}).filter(([key])=>key!=='cover_credit'&&key!=='budget');
   const skipped=mutation.data?.skipped??[];
+  const planned=mutation.data?.draft.budget??[];
+  const missing=mutation.data?.missing_budget??[];
+  const toggle=(key:string,checked:boolean)=>setSelected(current=>checked?[...current,key]:current.filter(item=>item!==key));
   const useDraft=()=>{
     const fields:Partial<Card>=Object.fromEntries(proposed.filter(([key])=>selected.includes(key)));
+    const budget=planned.filter(entry=>selected.includes(`budget:${entry.category}`));
+    if(budget.length) fields.budget=budget;
     if(fields.cover){
       fields.cover_credit=mutation.data?.draft.cover_credit??null;
       fields.cover_override=true;
@@ -149,9 +158,16 @@ function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:st
   {!!mutation.data?.sources?.length&&<div className="external-links">{mutation.data.sources.map(source=><a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.title}</a>)}</div>}
   <ErrorText error={mutation.error}/>
   {skipped.length>0&&<p className="message warning" role="status">Пропущенные поля из-за неверного формата: {skipped.map(key=>cardLabels[key]??key).join(', ')}.</p>}
-  {mutation.isSuccess&&<p className="muted">Отметьте изменения, которые хотите перенести в форму. Выбранные поля заменят текущие значения.</p>}
-  <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>setSelected(checked?[...selected,key]:selected.filter(item=>item!==key))}/>{key==='cover'&&typeof value==='string'?<img src={value} alt="Предложенная обложка" loading="lazy"/>:<pre>{typeof value==='string'?value:JSON.stringify(value,null,2)}</pre>}</div>)}</div>
-  {proposed.length>0&&<button type="button" className="button primary" disabled={!selected.length} onClick={useDraft}>Применить выбранное</button>}</Dialog>;
+  {(proposed.length>0||planned.length>0)&&<p className="muted">Выберите поля и статьи расходов, которые хотите обновить.</p>}
+  <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>toggle(key,checked)}/>{key==='cover'&&typeof value==='string'?<img src={value} alt="Предложенная обложка" loading="lazy"/>:<pre>{typeof value==='string'?value:JSON.stringify(value,null,2)}</pre>}</div>)}</div>
+  {planned.length>0&&<div><h3>Бюджет за поездку на человека</h3><ul className="resource-list">{planned.map(entry=><li key={entry.category}>
+    <Toggle label={categories[entry.category]} checked={selected.includes(`budget:${entry.category}`)} change={checked=>toggle(`budget:${entry.category}`,checked)}/>
+    <p><b>{entry.minimum===entry.maximum?entry.minimum:`${entry.minimum}–${entry.maximum}`} {entry.currency}</b>
+      {entry.daily_minimum!=null&&<span> · {entry.daily_minimum===entry.daily_maximum?entry.daily_minimum:`${entry.daily_minimum}–${entry.daily_maximum}`} {entry.currency} за {entry.estimate_period==='night'?'ночь':'день'}</span>}</p>
+    <p>{entry.notes}</p><a href={entry.source} target="_blank" rel="noreferrer">Открыть источник цены</a>
+  </li>)}</ul></div>}
+  {missing.length>0&&<p className="message warning" role="status">Без подтверждённой цены за последние 12 месяцев: {missing.map(key=>categories[key]).join(', ')}.</p>}
+  {(proposed.length>0||planned.length>0)&&<button type="button" className="button primary" disabled={!selected.length} onClick={useDraft}>Применить выбранное</button>}</Dialog>;
 }
 
 export default function Editor(){
@@ -271,7 +287,7 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
       <div className="form-actions"><Link className="button ghost" to={initial?`/destinations/${initial.id}`:'/'}>Отмена</Link><button className="button primary" type="submit" disabled={mutation.isPending}><Save size={18}/>{mutation.isPending?'Сохраняем…':'Сохранить направление'}</button></div>
     </form>
     {map&&<Dialog title="Места на карте" close={()=>setMap(false)}><Suspense fallback={<p>Загружаем карту…</p>}><PlaceMap places={destinations}/></Suspense></Dialog>}
-    {ai&&<AiDialog card={card} initialSection={ai} close={()=>setAi(undefined)} apply={value=>{setCard(current=>({...current,...value,budget:value.budget?[...value.budget,...current.budget.filter(entry=>entry.actual)]:current.budget}));setAi(undefined);}}/>}
+    {ai&&<AiDialog card={card} initialSection={ai} close={()=>setAi(undefined)} apply={value=>{setCard(current=>({...current,...value,budget:value.budget?[...value.budget,...current.budget.filter(entry=>entry.actual||!value.budget?.some(draft=>draft.category===entry.category))]:current.budget}));setAi(undefined);}}/>}
     {conflict&&<Dialog title="Карточка изменилась" close={()=>setConflict(undefined)}><p>Выберите, какие из ваших правок перенести в актуальную версию. Затем проверьте форму и сохраните её.</p>
       <div className="draft-list">{changedFields.map(key=><div key={key}><Toggle label={cardLabels[key]??key} checked={accepted.includes(key)} change={checked=>setAccepted(values=>checked?[...values,key]:values.filter(value=>value!==key))}/>
       <pre>{JSON.stringify({['Ваша правка']:card[key as keyof Card],['Сохранено сейчас']:conflict[key as keyof Card]},null,2)}</pre></div>)}</div>

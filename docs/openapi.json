@@ -1748,6 +1748,15 @@
               }
             ],
             "title": "Daily Maximum"
+          },
+          "estimate_period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "night"
+            ],
+            "title": "Estimate Period",
+            "default": "day"
           }
         },
         "additionalProperties": false,

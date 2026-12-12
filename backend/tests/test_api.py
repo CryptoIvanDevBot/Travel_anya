@@ -2,6 +2,7 @@ import io
 import json
 import os
 import secrets
+from datetime import timedelta
 from zipfile import ZipFile
 
 import pytest
@@ -184,14 +185,28 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     monkeypatch.setenv("AI_MODEL", "openai/gpt-4o-mini")
     monkeypatch.setenv("AI_API_KEY", "fixture-key")
     article = "https://source.example/funchal"
+    old_article = "https://source.example/old-fares"
+    current = (ai.now().date() - timedelta(days=140)).isoformat()
+    old = (ai.now().date() - timedelta(days=370)).isoformat()
+    food = "Питание — 5 000 ₽ в день на человека."
+    stay = "В гостинице номер для 2 гостей стоит 100 EUR за ночь."
+    flights = "Перелёт Москва — Фуншал туда и обратно стоит 30 000 RUB на человека."
+    transit = "Местный транспорт — 700 RUB на человека в день."
+    def offer(category, amount, quote, basis, **extra):
+        return {"category": category, "minimum": amount, "maximum": amount, "currency": "RUB",
+                "basis": basis, "source": article, "source_date": current, "quote": quote} | extra
     draft = {
         "summary": "Остров с маршрутами по левадам.",
         "season_notes": ["Некорректный тип"],
         "transport": {"visa": "Проверьте правила въезда", "sources": [article, "https://made-up.example"]},
         "attractions": [{"name": "Пику-ду-Ариейру", "lat": 32.7, "website": "placeholder", "source": article}],
         "budget": [
-            {"category": "food", "minimum": "0", "maximum": "0", "daily_minimum": "5000", "daily_maximum": "5000", "source": article},
-            {"category": "flights", "minimum": "1000", "maximum": "5000", "source": "https://made-up.example"},
+            offer("food", "5000", food, "day_person"),
+            offer("stay", "100", stay, "night_room", currency="EUR", room_travelers=2),
+            offer("flights", "30000", flights, "round_trip_person"),
+            offer("transport", "100", stay, "night_room", currency="EUR", room_travelers=2),
+            offer("transport", "700", transit, "day_person", source=old_article, source_date=old),
+            offer("visa", "2500", "Виза стоит 2500 RUB за поездку.", "trip_person"),
         ],
     }
 
@@ -200,11 +215,18 @@ def test_openrouter_partial_draft(pair, monkeypatch):
         assert payload["stream"] is False
         assert payload["response_format"] == {"type": "json_object"}
         assert payload["plugins"][0]["engine"] == "exa"
+        assert payload["plugins"][0]["max_results"] == 10
+        assert current[:4] in payload["messages"][0]["content"]
         assert headers["Authorization"] == "Bearer fixture-key"
         content = "```json\n" + json.dumps({"draft": draft}, ensure_ascii=False) + "\n```"
         return {"choices": [{"finish_reason": "stop", "message": {
             "content": [{"type": "text", "text": content}],
-            "annotations": [{"type": "url_citation", "url_citation": {"url": article, "title": "Источник"}}],
+            "annotations": [
+                {"type": "url_citation", "url_citation": {
+                    "url": article, "title": f"Источник {current}", "content": f"{food} {stay} {flights}"}},
+                {"type": "url_citation", "url_citation": {
+                    "url": old_article, "title": "Старый тариф", "published_date": old, "content": transit}},
+            ],
         }}]}
 
     monkeypatch.setattr(ai, "request_json", completion)
@@ -217,9 +239,22 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     assert output["draft"]["transport"]["sources"] == [article]
     assert output["draft"]["attractions"][0]["website"] == ""
     assert "lat" not in output["draft"]["attractions"][0]
-    assert len(output["draft"]["budget"]) == 1
-    assert output["draft"]["budget"][0]["minimum"] == "50000"
-    assert output["draft"]["budget"][0]["unit"] == "person"
+    estimates = {item["category"]: item for item in output["draft"]["budget"]}
+    assert set(estimates) == {"food", "stay", "flights"}
+    assert estimates["food"]["minimum"] == "50000"
+    assert estimates["food"]["unit"] == "person"
+    assert estimates["food"]["checked"] == current
+    assert food in estimates["food"]["notes"]
+    assert estimates["stay"]["minimum"] == "450.00"
+    assert estimates["stay"]["estimate_period"] == "night"
+    assert "transport" in output["missing_budget"] and "visa" in output["missing_budget"]
+    assert "flights" not in output["missing_budget"]
+
+    draft["budget"] = [offer("transport", "100", stay, "night_room", currency="EUR", room_travelers=2)]
+    result = owner.post(prefix+"/ai", json={"cities": ["Фуншал"], "section": "budget"})
+    assert result.status_code == 200
+    assert not result.json()["draft"]
+    assert "transport" in result.json()["missing_budget"]
 
 
 def test_empty_card_locations_and_day_based_budget(pair):
