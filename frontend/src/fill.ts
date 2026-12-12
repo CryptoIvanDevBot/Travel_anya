@@ -2,7 +2,7 @@ import {api,blankCard,cardPlaces,countriesFor,fullMonths,json,type Budget,type C
 import {placeKey} from './places';
 
 export type SuggestedRoute={title:string;cities:string[];days:number;description:string};
-export type AiResult={draft:Partial<Card>&{routes?:SuggestedRoute[]};skipped?:string[];missing_budget?:Budget['category'][]};
+export type AiResult={draft:Partial<Card>&{routes?:SuggestedRoute[]};skipped?:string[];missing_budget?:Budget['category'][];budget_estimates?:Budget[]};
 export type CardDraft=AiResult&{climate?:{place:Place;period:string};warnings?:string[];aiStatus?:number;aiFailed?:boolean};
 
 export function requestCover(place:Place,countryOnly:boolean,exclude:string[]=[]){

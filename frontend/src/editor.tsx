@@ -144,13 +144,18 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
   const proposed=draftEntries(mutation.data?.draft??{});
   const skipped=mutation.data?.skipped??[];
   const planned=mutation.data?.draft.budget??[];
+  const estimates=mutation.data?.budget_estimates??[];
+  const previewDays=card.days??mutation.data?.draft.days??null;
   const missing=mutation.data?.missing_budget??[];
   const selectable=draftKeys(mutation.data?.draft??{});
   const climate=mutation.data?.climate;
   const toggle=(key:string,checked:boolean)=>setSelected(current=>checked?[...current,key]:current.filter(item=>item!==key));
   const useDraft=()=>{
     const fields:Partial<Card>=Object.fromEntries(proposed.filter(([key])=>selected.includes(key)));
-    const budget=planned.filter(entry=>selected.includes(`budget:${entry.category}`));
+    const budget=[
+      ...planned.filter(entry=>selected.includes(`budget:${entry.category}`)),
+      ...estimates.filter(entry=>selected.includes(`estimate:${entry.category}`)),
+    ];
     if(budget.length) fields.budget=budget;
     if(fields.cover){
       fields.cover_credit=mutation.data?.draft.cover_credit??null;
@@ -181,7 +186,10 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
   <ErrorText error={mutation.error}/>
   {mutation.data?.warnings?.map(warning=><p key={warning} className="message warning" role="status">{warning}</p>)}
   {skipped.length>0&&<p className="message warning" role="status">Пропущенные поля из-за неверного формата: {skipped.map(key=>cardLabels[key]??key).join(', ')}.</p>}
-  {!!selectable.length&&<button className="button ghost" type="button" onClick={()=>setSelected(selectable.every(key=>selected.includes(key))?[]:selectable)}>{selectable.every(key=>selected.includes(key))?'Снять выбор':'Выбрать все изменения'}</button>}
+  {!!selectable.length&&<button className="button ghost" type="button" onClick={()=>setSelected(current=>{
+    const checkedEstimates=current.filter(key=>key.startsWith('estimate:'));
+    return selectable.every(key=>current.includes(key))?checkedEstimates:[...selectable,...checkedEstimates];
+  })}>{selectable.every(key=>selected.includes(key))?'Снять выбор':'Выбрать все изменения'}</button>}
   <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>toggle(key,checked)}/>
     {key==='cover'&&typeof value==='string'?<img src={value} alt="Предложенная обложка" loading="lazy"/>
       :key==='links'?<ul className="resource-list">{(value as Resource[]).map(link=><li key={link.url}><a href={link.url} target="_blank" rel="noreferrer">{link.name}</a></li>)}</ul>
@@ -198,10 +206,21 @@ function AiDialog({card,initialSection,climateKey,close,apply}:{card:Card;initia
       {entry.daily_minimum!=null&&<span> · {entry.daily_minimum===entry.daily_maximum?entry.daily_minimum:`${entry.daily_minimum}–${entry.daily_maximum}`} {entry.currency} {budgetBasis(entry)}</span>}</p>
     <p>{entry.notes}</p><a href={entry.source} target="_blank" rel="noreferrer">Открыть источник цены</a>
   </li>)}</ul></div>}
-  {missing.length>0&&<p className="message warning" role="status">{planned.length
+  {!!estimates.length&&<div><h3>Ориентиры для планирования</h3>
+    <p className="muted">Эти диапазоны предложил ИИ. Отметьте подходящие строки, если хотите включить их в бюджет.</p>
+    <ul className="resource-list">{estimates.map(entry=><li key={entry.category}>
+      <Toggle label={categories[entry.category]} checked={selected.includes(`estimate:${entry.category}`)} change={checked=>toggle(`estimate:${entry.category}`,checked)}/>
+      <p>{previewDays===null&&entry.daily_minimum!=null
+        ?'Укажите длительность для расчёта на всю поездку.'
+        :<b>{entry.minimum===entry.maximum?entry.minimum:`${entry.minimum}–${entry.maximum}`} {entry.currency} на человека за поездку</b>}
+        {entry.daily_minimum!=null&&<span> · {entry.daily_minimum}–{entry.daily_maximum} {entry.currency} {budgetBasis(entry)}</span>}</p>
+      <p>{entry.notes}</p>
+    </li>)}</ul>
+  </div>}
+  {missing.length>0&&<p className="message warning" role="status">{planned.length||estimates.length
     ?`Не удалось подобрать цены для категорий: ${missing.map(key=>categories[key]).join(', ')}.`
     :'В найденных источниках не удалось подобрать цены для сметы. Уточните город или маршрут и попробуйте снова.'}</p>}
-  {(proposed.length>0||planned.length>0)&&<button type="button" className="button primary" disabled={!selected.length} onClick={useDraft}>Применить выбранное</button>}</Dialog>;
+  {(proposed.length>0||planned.length>0||estimates.length>0)&&<button type="button" className="button primary" disabled={!selected.length} onClick={useDraft}>Применить выбранное</button>}</Dialog>;
 }
 
 export default function Editor(){

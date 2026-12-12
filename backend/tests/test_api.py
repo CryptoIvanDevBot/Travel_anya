@@ -301,6 +301,43 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     assert result["draft"]["budget"][0]["source"] == undated_article
 
 
+def test_budget_can_offer_unverified_ranges_without_search_prices(pair, monkeypatch):
+    owner, _ = pair
+    monkeypatch.setenv("AI_ENABLED", "true")
+    monkeypatch.setenv("AI_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("AI_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setenv("AI_MODEL", "openai/gpt-4o-mini")
+    calls = []
+
+    def completion(url, payload, headers):
+        calls.append(payload)
+        assert "budget_estimates" in payload["messages"][0]["content"]
+        estimates = [
+            {"category":"stay", "minimum":120, "maximum":180, "currency":"CNY", "basis":"night_person"},
+            {"category":"food", "minimum":80, "maximum":120, "currency":"CNY", "basis":"day_person"},
+            {"category":"flights", "minimum":2000, "maximum":3000, "currency":"CNY", "basis":"round_trip_person"},
+            {"category":"transport", "minimum":20, "maximum":30, "currency":"CNY", "basis":"night_person"},
+            {"category":"trip_total", "minimum":4300, "maximum":7000, "currency":"CNY", "basis":"day_person"},
+        ]
+        return {"choices":[{"finish_reason":"stop","message":{
+            "content":json.dumps({"days":7,"budget":[],"budget_estimates":estimates}),
+            "annotations":[{"url_citation":{"url":"https://example.org/guide","title":"Путеводитель"}}],
+        }}]}
+
+    monkeypatch.setattr(ai, "request_json", completion)
+    result = owner.post(prefix+"/ai", json={"section":"budget","cities":["Пекин"]})
+    assert result.status_code == 200
+    response = result.json()
+    assert response["draft"] == {"days":7} and response["sources"] == []
+    assert len(calls) == 1
+    rows = {row["category"]: row for row in response["budget_estimates"]}
+    assert set(rows) == {"stay", "food", "flights"}
+    assert rows["stay"]["minimum"] == "720" and rows["stay"]["estimate_period"] == "night"
+    assert rows["food"]["minimum"] == "560" and rows["food"]["daily_minimum"] == "80"
+    assert rows["flights"]["minimum"] == "2000" and rows["flights"]["daily_minimum"] is None
+    assert all(not row["source"] and row["checked"] is None and "Ориентир ИИ" in row["notes"] for row in rows.values())
+
+
 def test_ai_route_suggestions(pair, monkeypatch):
     owner, _ = pair
     monkeypatch.setenv("AI_ENABLED", "true")

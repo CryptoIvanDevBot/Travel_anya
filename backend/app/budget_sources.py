@@ -32,6 +32,50 @@ class BudgetOffer(Input):
     quote: Annotated[str, StringConstraints(min_length=8, max_length=500)]
     notes: Short = ""
 
+class PlanningEstimate(Input):
+    category: Literal["stay", "food", "transport", "flights"]
+    minimum: Money
+    maximum: Money
+    currency: Currency
+    basis: Literal["night_person", "day_person", "round_trip_person"]
+    notes: Short = ""
+
+estimate_bases = {"stay": "night_person", "food": "day_person", "transport": "day_person", "flights": "round_trip_person"}
+
+
+def planning_budget(values, sourced, days, departure):
+    if not isinstance(values, list):
+        return []
+    seen = {row.category for row in sourced}
+    rows = []
+    for value in values[:12]:
+        try:
+            offer = PlanningEstimate.model_validate(value)
+            if offer.category in seen or offer.basis != estimate_bases[offer.category]:
+                continue
+            if not 0 < offer.minimum <= offer.maximum:
+                continue
+            notes = ["Ориентир ИИ без подтверждённой цены. Проверьте перед поездкой."]
+            scaled = {}
+            count = 1
+            if offer.category == "flights":
+                if not departure:
+                    continue
+                notes.append(f"Перелёт из города «{departure}» туда и обратно.")
+            else:
+                period = "night" if offer.basis == "night_person" else "day"
+                count = max(0, (days or 0) - 1) if period == "night" else (days or 0)
+                scaled = {"daily_minimum": offer.minimum, "daily_maximum": offer.maximum, "estimate_period": period}
+            if offer.notes:
+                notes.append(offer.notes)
+            row = BudgetInput(category=offer.category, minimum=offer.minimum * count, maximum=offer.maximum * count,
+                              currency=offer.currency, unit="person", notes=" ".join(notes), **scaled)
+        except ValidationError:
+            continue
+        seen.add(row.category)
+        rows.append(row)
+    return rows
+
 
 categories = {
     "flights": r"авиабилет|авиаперел|перел[её]т|\bflights?\b|airfare",

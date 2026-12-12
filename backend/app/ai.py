@@ -11,7 +11,7 @@ from pydantic import Field, ValidationError
 from sqlalchemy import func, select
 
 from .auth import Current, Db
-from .budget_sources import BudgetOffer, SearchSource, categories, confirmed_budget
+from .budget_sources import BudgetOffer, PlanningEstimate, SearchSource, categories, confirmed_budget, planning_budget
 from .db import now
 from .models import AIRequest, Workspace
 from .schemas import BudgetInput, Input, Link, Long, Required, Short, Spot, Transport, web_url
@@ -80,7 +80,14 @@ guidance = {
         "Для перелёта нужен подходящий маршрут туда и обратно и явное указание этого в цитате. "
         "Не пересчитывай сумму самостоятельно. В notes коротко поясни, что входит в цену и к какому месту относится. "
         "Если статья старше допустимой даты, неясно к чему относится сумма, непонятны валюта или единица цены "
-        "либо нет дословной цитаты, пропусти эту категорию. Никогда не заменяй отсутствующую цену нулём."
+        "либо нет дословной цитаты, пропусти её в budget. Никогда не заменяй отсутствующую цену нулём. "
+        "Отдельно заполни budget_estimates диапазонами для планирования по четырём основным категориям, "
+        "даже если поиск ничего не дал. Сервер возьмёт их только для строк без пригодного источника. "
+        "Используй реалистичные диапазоны для указанного направления и месяца в обычном ценовом сегменте, в исходной валюте. "
+        "Давай проживание за ночь на человека (поясни, какое размещение учтено), еду и местный транспорт за день на человека, "
+        "авиабилеты только за весь перелёт из departure туда и обратно, если направление перелёта понятно. "
+        "В notes укажи допущения коротко, без URL, цитат, дат проверки и заявлений о наличии билетов. "
+        "Если days пусто, предложи разумную длительность поездки, чтобы можно было рассчитать итог."
     ),
     "attractions": "Подбери 4–6 конкретных мест из статей. Опиши, зачем посетить каждое и какие места удобно объединить, с учётом географии. Для каждого места укажи URL статьи в source. website и map заполни, только если соответствующий URL содержится в результатах поиска.",
     "transport": "Дай варианты пути из departure, город прибытия и где нужно пересесть. Уточни местный транспорт. Верни transport как объект. Поля route, airports, local, travel_time, visa и documents — строки. Перечисли точные URL строками в sources. При отсутствии официальных и актуальных сведений о визе или документах оставь visa и documents пустыми.",
@@ -164,7 +171,7 @@ def draft_value(key, value, references):
         return items or None
     return None
 
-def draft_fields(raw, allowed, references, days, people, today, earliest):
+def draft_fields(raw, allowed, references, days, people, today, earliest, departure):
     if not isinstance(raw, str) or not raw.strip():
         raise InvalidReply("Провайдер ИИ вернул пустой ответ")
     if len(raw) > 100_000:
@@ -178,7 +185,7 @@ def draft_fields(raw, allowed, references, days, people, today, earliest):
         raise InvalidReply("Провайдер ИИ вернул ответ, который не удалось прочитать как JSON") from None
     if not isinstance(payload, dict):
         raise InvalidReply("Провайдер ИИ вернул ответ без полей карточки")
-    if isinstance(payload.get("draft"), dict) and not allowed.intersection(payload):
+    if isinstance(payload.get("draft"), dict) and not (allowed | {"budget_estimates"}).intersection(payload):
         payload = payload["draft"]
 
     fields, skipped = {}, []
@@ -203,7 +210,8 @@ def draft_fields(raw, allowed, references, days, people, today, earliest):
             skipped.append(key)
     if not fields and "budget" not in allowed:
         raise InvalidReply("ИИ не вернул подходящих полей. Попробуйте сгенерировать отдельный раздел.")
-    return Draft(**fields), skipped
+    estimates = planning_budget(payload.get("budget_estimates"), fields.get("budget", []), days, departure) if "budget" in allowed else []
+    return Draft(**fields), skipped, estimates
 
 def request_json(url, payload, headers):
     timeout = min(120, max(1, int(os.environ.get("AI_REQUEST_TIMEOUT", "60"))))
@@ -335,6 +343,8 @@ def generate(data: Prompt, member: Current, db: Db):
     earliest = today - timedelta(days=365)
     if "budget" in allowed:
         schema["$defs"]["BudgetInput"] = BudgetOffer.model_json_schema()
+        schema["$defs"]["PlanningEstimate"] = PlanningEstimate.model_json_schema()
+        schema["properties"]["budget_estimates"] = {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/PlanningEstimate"}}
     target = ", ".join(data.cities or data.countries or [data.name or data.country])
     budget_query = (
         f"Найди цены для {target} за {earliest} — {today}: перелёт из {data.departure} туда-обратно, "
@@ -357,7 +367,7 @@ def generate(data: Prompt, member: Current, db: Db):
         raw, references = reply if isinstance(reply, tuple) else (reply, {})
         if data.section == "attractions" and not references:
             raise InvalidReply("OpenRouter не вернул ссылки на статьи. Попробуйте уточнить направление.")
-        draft, skipped = draft_fields(raw, allowed, references, data.days, data.people, today, earliest)
+        draft, skipped, estimates = draft_fields(raw, allowed, references, data.days, data.people, today, earliest, data.departure)
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 429:
             raise HTTPException(429, "Исчерпан лимит провайдера ИИ") from None
@@ -373,7 +383,7 @@ def generate(data: Prompt, member: Current, db: Db):
     if draft.transport:
         draft.transport.verify_visa = bool(draft.transport.visa or draft.transport.documents)
     result = draft.model_dump(mode="json", include=allowed, exclude_none=True)
-    if data.section == "budget" and not draft.budget:
+    if data.section == "budget" and not (draft.budget or estimates):
         result.pop("days", None)
     used = {row.source for row in draft.budget or []} | {spot.source for spot in draft.attractions or []}
     if draft.transport:
@@ -383,7 +393,9 @@ def generate(data: Prompt, member: Current, db: Db):
         result["links"] = [Link(name=source.title[:150], url=url, category="article").model_dump()
                            for url, source in used_references.items()]
     skipped = sorted(set(skipped) | ((allowed & source_fields) - result.keys() - {"budget"} if search and not references else set()))
-    missing_budget = [key for key in categories if not any(item.category == key for item in draft.budget or [])]
+    covered = {row.category for row in [*(draft.budget or []), *estimates]}
+    missing_budget = [key for key in categories if key not in covered]
     return {"draft": result, "skipped": skipped,
             "sources": [{"url": url, "title": source.title} for url, source in used_references.items()],
-            **({"missing_budget": missing_budget} if "budget" in allowed else {})}
+            **({"missing_budget": missing_budget, "budget_estimates": [row.model_dump(mode="json") for row in estimates]}
+               if "budget" in allowed else {})}
