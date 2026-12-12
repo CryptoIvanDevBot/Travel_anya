@@ -32,7 +32,8 @@ function Scores({item,user}:{item:Destination;user:User}){
     {item.score!==null?<div className="score-summary"><Star size={20} fill="currentColor"/><b>{item.score}/10</b><span>{item.ratings.length} голос.</span>{item.mutual&&<span className="status status-priority">Интересно обоим</span>}{(item.difference??0)>=4&&<span className="status status-later">Разница {item.difference} балла и более</span>}</div>:<p className="muted">У направления пока нет оценок.</p>}
     {!!item.ratings.length&&<div className="rating-table">{item.ratings.map(vote=><div key={vote.user}><b>{vote.name}</b>{Object.entries(criteria).map(([key,title])=><span key={key}>{title} <strong>{vote[key as keyof Vote]}</strong></span>)}</div>)}</div>}
     <form className="form-grid" onSubmit={event=>{event.preventDefault();mutation.mutate();}}>
-      {Object.entries(criteria).map(([key,title])=><Field key={key} label={title}><select value={values[key as keyof Vote]} onChange={event=>setValues({...values,[key]:Number(event.target.value)})}>{Array.from({length:10},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></Field>)}
+      {Object.entries(criteria).map(([key,title])=><Field key={key} label={title}><select aria-describedby={key==='appeal'?'rating-variety-help':undefined} value={values[key as keyof Vote]} onChange={event=>setValues({...values,[key]:Number(event.target.value)})}>{Array.from({length:10},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></Field>)}
+      <p className="muted wide" id="rating-variety-help">Насыщенность поездки — насколько разнообразны места и занятия, которые можно включить в маршрут.</p>
       <ErrorText error={mutation.error}/><button className="button primary" disabled={mutation.isPending}>Сохранить оценку</button>
     </form>
   </Section>;
