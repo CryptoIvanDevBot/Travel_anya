@@ -91,8 +91,9 @@ function AiDialog({card,close,apply}:{card:Card;close:()=>void;apply:(value:Part
   const [month,setMonth]=useState<number|null>(null);
   const [goal,setGoal]=useState('');
   const [selected,setSelected]=useState<string[]>([]);
-  const mutation=useMutation({mutationFn:()=>api<{draft:Partial<Card>}>('/ai',json('POST',{name:card.name,country:card.country,departure:card.departure,people:card.people,days:card.days,month,kind:card.types[0]??'',budget:goal,section})),onSuccess:()=>setSelected([])});
+  const mutation=useMutation({mutationFn:()=>api<{draft:Partial<Card>;skipped?:string[]}>('/ai',json('POST',{name:card.name,country:card.country,departure:card.departure,people:card.people,days:card.days,month,kind:card.types[0]??'',budget:goal,section})),onSuccess:()=>setSelected([])});
   const proposed=Object.entries(mutation.data?.draft??{});
+  const skipped=mutation.data?.skipped??[];
   return <Dialog title="Заполнить с помощью ИИ" close={close}><div className="form-grid">
     <Select label="Раздел" values={{all:'Вся карточка',overview:'Общее описание',seasons:'Сезонность',transport:'Транспорт и документы',attractions:'Достопримечательности',budget:'Бюджет'}} value={section} change={setSection}/>
     <Field label="Месяц поездки"><select value={month??''} onChange={event=>setMonth(Number(event.target.value)||null)}><option value="">Не выбран</option>{fullMonths.map((value,index)=><option key={value} value={index+1}>{value}</option>)}</select></Field>
@@ -100,6 +101,7 @@ function AiDialog({card,close,apply}:{card:Card;close:()=>void;apply:(value:Part
   </div><button type="button" className="button primary" disabled={!card.name.trim()||mutation.isPending} onClick={()=>mutation.mutate()}><Sparkles size={17}/>{mutation.isPending?'Подготавливаем черновик…':mutation.isSuccess?'Сгенерировать снова':'Сгенерировать'}</button>
   {!card.name.trim()&&<p className="muted">Укажите название направления в форме.</p>}
   <ErrorText error={mutation.error}/>
+  {skipped.length>0&&<p className="message warning" role="status">Пропущенные поля из-за неверного формата: {skipped.map(key=>cardLabels[key]??key).join(', ')}.</p>}
   {mutation.isSuccess&&<p className="muted">Отметьте изменения, которые хотите перенести в форму. Выбранные поля заменят текущие значения.</p>}
   <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>setSelected(checked?[...selected,key]:selected.filter(item=>item!==key))}/><pre>{typeof value==='string'?value:JSON.stringify(value,null,2)}</pre></div>)}</div>
   {proposed.length>0&&<button type="button" className="button primary" disabled={!selected.length} onClick={()=>apply(Object.fromEntries(proposed.filter(([key])=>selected.includes(key))))}>Применить выбранное</button>}</Dialog>;

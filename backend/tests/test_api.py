@@ -175,3 +175,41 @@ def test_simultaneous_edit_returns_conflict(pair):
         codes=sorted((first.result(timeout=10),second.result(timeout=10)))
     assert codes==[200,409]
     assert owner.get(path).json()["version"]==2
+
+def test_openrouter_partial_draft(pair, monkeypatch):
+    owner, _ = pair
+    monkeypatch.setenv("AI_ENABLED", "true")
+    monkeypatch.setenv("AI_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("AI_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setenv("AI_MODEL", "openai/gpt-4o-mini")
+    monkeypatch.setenv("AI_API_KEY", "fixture-key")
+    draft = {
+        "summary": "Остров с маршрутами по левадам.",
+        "seasons": [{"quality": "good"}],
+        "transport": {"visa": "Проверьте правила въезда", "sources": ["непроверенный источник"]},
+        "attractions": [{"name": "Пику-ду-Ариейру", "lat": 32.7, "website": "placeholder"}],
+        "extra": "Дополнительное поле модели",
+    }
+
+    def completion(url, payload, headers):
+        assert url == "https://openrouter.ai/api/v1/chat/completions"
+        assert payload["stream"] is False
+        assert payload["response_format"] == {"type": "json_object"}
+        assert headers["Authorization"] == "Bearer fixture-key"
+        content = "```json\n" + json.dumps({"draft": draft}, ensure_ascii=False) + "\n```"
+        return {"choices": [{"finish_reason": "stop", "message": {"content": [{"type": "text", "text": content}]}}]}
+
+    monkeypatch.setattr(ai, "request_json", completion)
+    result = owner.post(prefix+"/ai", json={"name": "Мадейра"})
+    assert result.status_code == 200
+    output = result.json()
+    assert output["skipped"] == ["seasons"]
+    assert set(output["draft"]) == {"summary", "attractions", "transport"}
+    assert output["draft"]["transport"]["verify_visa"]
+    assert output["draft"]["transport"]["sources"] == []
+    assert output["draft"]["attractions"][0]["website"] == ""
+    assert "lat" not in output["draft"]["attractions"][0]
+
+    result = owner.post(prefix+"/ai", json={"name": "Мадейра", "section": "seasons"})
+    assert result.status_code == 502
+    assert "не вернул подходящих полей" in result.json()["error"]
