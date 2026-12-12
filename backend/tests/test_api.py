@@ -192,18 +192,21 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     stay = "В гостинице номер для 2 гостей стоит 100 EUR за ночь."
     flights = "Перелёт Москва — Фуншал туда и обратно стоит 30 000 RUB на человека."
     transit = "Местный транспорт — 700 RUB на человека в день."
+    trip_total = "Общий бюджет поездки на 7 дней — 70 001 RUB на человека."
     def offer(category, amount, quote, basis, **extra):
         return {"category": category, "minimum": amount, "maximum": amount, "currency": "RUB",
                 "basis": basis, "source": article, "source_date": current, "quote": quote} | extra
     draft = {
         "summary": "Остров с маршрутами по левадам.",
         "season_notes": ["Некорректный тип"],
-        "transport": {"visa": "Проверьте правила въезда", "sources": [article, "https://made-up.example"]},
+        "transport": {"local": ["Автобусы", "Такси"], "visa": "Проверьте правила въезда",
+                      "sources": [{"url": article + "#transport"}, "https://made-up.example"]},
         "attractions": [{"name": "Пику-ду-Ариейру", "lat": 32.7, "website": "placeholder", "source": article}],
         "budget": [
             offer("food", "5000", food, "day_person"),
             offer("stay", "100", stay, "night_room", currency="EUR", room_travelers=2),
             offer("flights", "30000", flights, "round_trip_person"),
+            offer("trip_total", "70001", trip_total, "multi_day_person", source_days=7),
             offer("transport", "100", stay, "night_room", currency="EUR", room_travelers=2),
             offer("transport", "700", transit, "day_person", source=old_article, source_date=old),
             offer("visa", "2500", "Виза стоит 2500 RUB за поездку.", "trip_person"),
@@ -223,7 +226,7 @@ def test_openrouter_partial_draft(pair, monkeypatch):
             "content": [{"type": "text", "text": content}],
             "annotations": [
                 {"type": "url_citation", "url_citation": {
-                    "url": article, "title": f"Источник {current}", "content": f"{food} {stay} {flights}"}},
+                        "url": article, "title": f"Источник {current}", "content": f"{food} {stay} {flights} {trip_total}"}},
                 {"type": "url_citation", "url_citation": {
                     "url": old_article, "title": "Старый тариф", "published_date": old, "content": transit}},
             ],
@@ -234,27 +237,89 @@ def test_openrouter_partial_draft(pair, monkeypatch):
     assert result.status_code == 200
     output = result.json()
     assert output["skipped"] == ["season_notes"]
-    assert set(output["draft"]) == {"summary", "attractions", "transport", "budget"}
+    assert set(output["draft"]) == {"summary", "attractions", "transport", "budget", "links"}
     assert output["draft"]["transport"]["verify_visa"]
     assert output["draft"]["transport"]["sources"] == [article]
+    assert output["draft"]["transport"]["local"] == "Автобусы; Такси"
+    assert output["draft"]["links"][0]["url"] == article
+    assert output["draft"]["links"][0]["category"] == "article"
     assert output["draft"]["attractions"][0]["website"] == ""
     assert "lat" not in output["draft"]["attractions"][0]
     estimates = {item["category"]: item for item in output["draft"]["budget"]}
-    assert set(estimates) == {"food", "stay", "flights"}
+    assert set(estimates) == {"food", "stay", "flights", "trip_total"}
     assert estimates["food"]["minimum"] == "50000"
     assert estimates["food"]["unit"] == "person"
     assert estimates["food"]["checked"] == current
     assert food in estimates["food"]["notes"]
     assert estimates["stay"]["minimum"] == "450.00"
     assert estimates["stay"]["estimate_period"] == "night"
+    assert estimates["trip_total"]["minimum"] == "100001.43"
+    assert estimates["trip_total"]["estimate_source_days"] == 7
     assert "transport" in output["missing_budget"] and "visa" in output["missing_budget"]
     assert "flights" not in output["missing_budget"]
 
-    draft["budget"] = [offer("transport", "100", stay, "night_room", currency="EUR", room_travelers=2)]
+    draft["budget"] = [offer("transport", "100", stay, "night_room", currency="EUR", room_travelers=2),
+                       offer("trip_total", "70001", trip_total, "multi_day_person", source_days=8)]
     result = owner.post(prefix+"/ai", json={"cities": ["Фуншал"], "section": "budget"})
     assert result.status_code == 200
-    assert not result.json()["draft"]
+    assert "budget" not in result.json()["draft"]
     assert "transport" in result.json()["missing_budget"]
+
+    draft["transport"]["sources"] = ["https://made-up.example"]
+    result = owner.post(prefix+"/ai", json={"cities": ["Фуншал"], "days": 10}).json()
+    assert result["draft"]["transport"]["local"] == "Автобусы; Такси"
+    assert result["draft"]["transport"]["visa"] == ""
+    assert not result["draft"]["transport"]["sources"]
+
+
+def test_ai_route_suggestions(pair, monkeypatch):
+    owner, _ = pair
+    monkeypatch.setenv("AI_ENABLED", "true")
+    monkeypatch.setenv("AI_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("AI_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setenv("AI_MODEL", "openai/gpt-4o-mini")
+
+    def completion(url, payload, headers):
+        assert "plugins" not in payload
+        assert "без Шанхая" in payload["messages"][0]["content"]
+        routes = [{"title": "Север Китая", "cities": ["Пекин", "Сиань"], "days": 7, "description": "Переезд поездом."},
+                  {"title": "Повтор", "cities": ["Пекин", "Пекин"], "days": 7, "description": "Некорректно."}]
+        return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"routes": routes})}}]}
+
+    monkeypatch.setattr(ai, "request_json", completion)
+    payload = {"countries": ["Китай"], "preferences": "без Шанхая", "section": "routes"}
+    result = owner.post(prefix+"/ai", json=payload)
+    assert result.status_code == 200
+    routes = result.json()["draft"]["routes"]
+    assert len(routes) == 1 and routes[0]["cities"] == ["Пекин", "Сиань"]
+    assert owner.post(prefix+"/ai", json={**payload, "cities": ["Пекин"]}).status_code == 422
+
+
+def test_country_cover_skips_flag(pair, monkeypatch):
+    owner, _ = pair
+
+    def public_json(url, params):
+        assert url == places.commons_api
+        assert params["generator"] == "search"
+        assert '"Featured pictures of China"' in params["gsrsearch"]
+        info = {"mime": "image/jpeg", "width": 1800, "height": 1100,
+                "thumburl": "https://upload.wikimedia.org/example.jpg",
+                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Great_Wall.jpg",
+                "extmetadata": {"Artist": {"value": "Photographer"}, "LicenseShortName": {"value": "CC BY-SA 4.0"}}}
+        return {"query": {"pages": [
+            {"title": "File:Flag of China.jpg", "imageinfo": [dict(info, thumburl="https://upload.wikimedia.org/flag.jpg")], "index": 1},
+            {"title": "File:Great Wall landscape.jpg", "imageinfo": [info], "index": 2},
+        ]}}
+
+    monkeypatch.setattr(places, "public_json", public_json)
+    places.wikimedia_cover.cache_clear()
+    try:
+        result = owner.post(prefix+"/places/cover?country_only=true", json={"name": "Китай", "code": "CN"})
+        assert result.status_code == 200
+        assert result.json()["cover"] == "https://upload.wikimedia.org/example.jpg"
+        assert result.json()["cover_credit"]["author"] == "Photographer"
+    finally:
+        places.wikimedia_cover.cache_clear()
 
 
 def test_empty_card_locations_and_day_based_budget(pair):
@@ -285,6 +350,17 @@ def test_empty_card_locations_and_day_based_budget(pair):
     updated = partner.put(path, json={**data, "days": 5, "version": card["version"]}).json()
     assert updated["totals"]["person_categories"] == {"food": "25000.00", "flights": "10000.00", "stay": "15000.00"}
     assert updated["budget"][0]["minimum"] == "25000.00"
+    budget = [*data["budget"], {"category": "trip_total", "minimum": 0, "maximum": 0, "currency": "USD", "unit": "person"}]
+    zero = partner.put(path, json={**data, "budget": budget, "version": updated["version"]}).json()
+    assert zero["totals"]["person"] == "75000.00" and zero["totals"]["missing"] == []
+    budget[-1] = {"category": "trip_total", "minimum": 0, "maximum": 0, "unit": "person",
+                  "daily_minimum": 70001, "daily_maximum": 70001, "estimate_source_days": 7}
+    budget[0]["currency"] = "EUR"
+    override = partner.put(path, json={**data, "days": 10, "budget": budget, "version": zero["version"]}).json()
+    assert override["totals"]["person_categories"] == {"trip_total": "100001.43"}
+    assert override["budget"][-1]["minimum"] == "100001.43" and override["totals"]["missing"] == []
+    resized = partner.put(path, json={**data, "days": 5, "budget": budget, "version": override["version"]}).json()
+    assert resized["totals"]["person"] == "50000.71"
     assert partner.get(prefix+"/destinations",params={"q":"Порту","country":"Португалия"}).json()["total"] == 1
 
 

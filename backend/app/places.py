@@ -124,8 +124,53 @@ def climate(place: Place, member: Current):
 def cleaned(value):
     return unescape(re.sub(r"<[^>]*>", "", value)).strip()
 
+commons_api = "https://commons.wikimedia.org/w/api.php"
+image_query = {"action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo",
+               "iiprop": "url|extmetadata|mime|size", "iiurlwidth": 900,
+               "iiextmetadatafilter": "Artist|LicenseShortName|LicenseUrl"}
+non_photo = re.compile(
+    r"\b(?:flag|flags|vlag|drapeau|bandera|bandiera|wappen|fahne|coat of arms|emblem|symbol|logo|"
+    r"map|location|locator|diagram|blank|icon|collage|montage|painting|engraving|illustration|portrait)\b|"
+    r"флаг|герб|карта|логотип|国旗|國旗",
+    re.I,
+)
+
+def first_photo(response):
+    pages = response.get("query", {}).get("pages", [])
+    for file in sorted(pages, key=lambda page: page.get("index", 0)):
+        if non_photo.search(file.get("title", "").replace("_", " ")):
+            continue
+        info = (file.get("imageinfo") or [{}])[0]
+        if info.get("mime") != "image/jpeg" or info.get("width", 0) < 700 or info.get("height", 0) < 350:
+            continue
+        meta = info.get("extmetadata", {})
+
+        def attr(key):
+            return meta.get(key, {}).get("value", "")
+
+        image = info.get("thumburl") or info.get("url")
+        if image and attr("LicenseShortName") and info.get("descriptionurl"):
+            credit = Credit(author=cleaned(attr("Artist"))[:500], license=cleaned(attr("LicenseShortName"))[:150],
+                            license_url=attr("LicenseUrl"), source=info["descriptionurl"])
+            return {"cover": image, "cover_credit": credit}
+    return None
+
 @lru_cache(maxsize=128)
-def wikimedia_cover(name, country):
+def wikimedia_cover(name, country, country_only=False):
+    if country_only:
+        official = find_country(name)
+        english = next((row["english"] for row in country_rows if official and row["code"] == official.code), name)
+        search_name = re.sub(r'["\\]', "", english)
+        for query in (f'deepcat:"Featured pictures of {search_name}" filetype:bitmap',
+                      f'"{search_name}" (landscape OR panorama OR landmark) filetype:bitmap'):
+            response = public_json(commons_api, {**image_query, "generator": "search", "gsrnamespace": 6,
+                                                "gsrlimit": 12, "gsrsearch": query})
+            photo = first_photo(response)
+            if photo:
+                return photo
+        if response.get("error"):
+            raise ValueError("Commons search failed")
+        return None
     for language in ("ru", "en"):
         titles = [name, f"{name}, {country}"] if country and country != name else [name]
         response = public_json(f"https://{language}.wikipedia.org/w/api.php", {
@@ -136,26 +181,16 @@ def wikimedia_cover(name, country):
         for page in response.get("query", {}).get("pages", []):
             if "disambiguation" in page.get("pageprops", {}) or not page.get("pageimage"):
                 continue
-            metadata = public_json("https://commons.wikimedia.org/w/api.php", {
-                "action": "query", "format": "json", "formatversion": 2, "titles": f"File:{page['pageimage']}",
-                "prop": "imageinfo", "iiprop": "url|extmetadata", "iiurlwidth": 900,
-            })
-            for file in metadata.get("query", {}).get("pages", []):
-                info = (file.get("imageinfo") or [{}])[0]
-                meta = info.get("extmetadata", {})
-                def attr(key):
-                    return meta.get(key, {}).get("value", "")
-                image = info.get("thumburl") or info.get("url")
-                if image and attr("LicenseShortName") and info.get("descriptionurl"):
-                    credit = Credit(author=cleaned(attr("Artist"))[:500], license=cleaned(attr("LicenseShortName"))[:150],
-                                    license_url=attr("LicenseUrl"), source=info["descriptionurl"])
-                    return {"cover": image, "cover_credit": credit}
+            photo = first_photo(public_json(commons_api, {**image_query, "titles": f"File:{page['pageimage']}"}))
+            if photo:
+                return photo
     return None
 
 @router.post("/cover")
-def cover(place: Place, member: Current):
+def cover(place: Place, member: Current, country_only: bool = False):
     try:
-        result = wikimedia_cover(place.name, place.country)
+        is_country = country_only or (not place.country and not place.id and find_country(place.name) is not None)
+        result = wikimedia_cover(place.name, place.country, is_country)
     except (httpx.HTTPError, ValueError, KeyError) as error:
         raise HTTPException(503, "Wikimedia Commons временно недоступен") from error
     if not result:

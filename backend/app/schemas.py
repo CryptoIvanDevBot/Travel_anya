@@ -128,7 +128,7 @@ class Journal(Input):
             raise ValueError("Дата окончания должна быть позже начала")
         return self
 
-Category = Literal["flights","stay","food","transport","car","tours","fun","insurance","visa","shopping","other","reserve"]
+Category = Literal["flights","stay","food","transport","car","tours","fun","insurance","visa","shopping","other","reserve","trip_total"]
 Unit = Literal["person","group","day_person","day_group","night","trip"]
 
 class BudgetInput(Input):
@@ -144,6 +144,7 @@ class BudgetInput(Input):
     daily_minimum: Money | None = None
     daily_maximum: Money | None = None
     estimate_period: Literal["day", "night"] = "day"
+    estimate_source_days: int | None = Field(None, ge=1, le=365)
 
     @model_validator(mode="after")
     def check_range(self):
@@ -153,6 +154,8 @@ class BudgetInput(Input):
             raise ValueError("Укажите обе дневные оценки")
         if self.daily_minimum is not None and (self.daily_maximum < self.daily_minimum or self.category == "flights" or self.actual):
             raise ValueError("Недопустимая дневная оценка")
+        if self.estimate_source_days is not None and (self.daily_minimum is None or self.estimate_period != "day"):
+            raise ValueError("Укажите бюджет и длительность поездки из источника")
         return self
 
 class Card(Input):

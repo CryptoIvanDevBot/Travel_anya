@@ -67,7 +67,7 @@ function Amounts({totals,show}:{totals:Totals;show:boolean}){
   if (!show) return <p className="muted">Статьи расходов пока не добавлены.</p>;
   const labels={person_min:'Минимум / чел.',person_max:'Максимум / чел.',person:'Средний бюджет / чел.'};
   return <>{totals.missing.length>0&&<p className="message warning">Не указаны курсы {totals.missing.join(', ')}. Итоги включают только доступные суммы.</p>}
-    {totals.missing_days&&<p className="message warning">Укажите длительность, чтобы включить ставки за день и ночь в итог.</p>}
+    {totals.missing_days&&<p className="message warning">Укажите длительность, чтобы пересчитать оценки за поездку.</p>}
     <div className="amounts">{Object.entries(labels).map(([key,label])=><div key={key}><span>{label}</span><b>{rub(totals[key as keyof typeof labels])}</b></div>)}</div>
     <div className="budget-bars">{Object.entries(totals.person_categories).map(([key,value])=><div key={key}><span>{categories[key as keyof typeof categories]}</span><meter min={0} max={Number(totals.person)||1} value={Number(value)} aria-label={categories[key as keyof typeof categories]}/><b>{rub(value)}</b></div>)}</div>
   </>;

@@ -1558,15 +1558,27 @@
       "post": {
         "summary": "Cover",
         "operationId": "cover_api_v1_places_cover_post",
+        "parameters": [
+          {
+            "name": "country_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Country Only"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Place"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -1643,7 +1655,8 @@
               "visa",
               "shopping",
               "other",
-              "reserve"
+              "reserve",
+              "trip_total"
             ],
             "title": "Category"
           },
@@ -1757,6 +1770,19 @@
             ],
             "title": "Estimate Period",
             "default": "day"
+          },
+          "estimate_source_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 365.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate Source Days"
           }
         },
         "additionalProperties": false,
@@ -2854,6 +2880,12 @@
             "title": "Budget",
             "default": ""
           },
+          "preferences": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Preferences",
+            "default": ""
+          },
           "section": {
             "type": "string",
             "enum": [
@@ -2862,7 +2894,8 @@
               "seasons",
               "transport",
               "attractions",
-              "budget"
+              "budget",
+              "routes"
             ],
             "title": "Section",
             "default": "all"

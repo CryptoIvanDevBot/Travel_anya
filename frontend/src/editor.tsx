@@ -22,8 +22,8 @@ function Text({label,value,onChange,area=false,type='text',required=false}:{labe
 function NumberInput({label,value,change,min,max,step='1'}:{label:string;value:number|null;change:(value:number|null)=>void;min:number;max:number;step?:string}){
   return <Field label={label}><input type="number" step={step} min={min} max={max} value={value??''} onChange={event=>change(event.target.value===''?null:Number(event.target.value))}/></Field>;
 }
-function Select({label,values,value,change}:{label:string;values:Record<string,string>;value:string;change:(value:string)=>void}){
-  return <Field label={label}><select value={value} onChange={event=>change(event.target.value)}><Options values={values}/></select></Field>;
+function Select({label,values,value,change,disabled=false}:{label:string;values:Record<string,string>;value:string;change:(value:string)=>void;disabled?:boolean}){
+  return <Field label={label}><select value={value} disabled={disabled} onChange={event=>change(event.target.value)}><Options values={values}/></select></Field>;
 }
 function Toggle({label,checked,change}:{label:string;checked:boolean;change:(value:boolean)=>void}){
   return <label className="check"><input type="checkbox" checked={checked} onChange={event=>change(event.target.checked)}/>{label}</label>;
@@ -41,6 +41,12 @@ function Delimited({label,values,change,separator=','}:{label:string;values:stri
 const blankBudget:Budget={category:'other',minimum:'0',maximum:'0',currency:'RUB',unit:'person',notes:'',source:'',checked:null,actual:false};
 const blankSpot:Spot={name:'',description:'',photo:'',lat:null,lon:null,price:null,website:'',map:'',priority:'normal',visited:false,notes:''};
 const blankResource:Resource={name:'',url:'',category:'other',notes:''};
+const budgetBasis=(entry:Budget)=>entry.estimate_source_days?`за ${entry.estimate_source_days} дн. из источника`:`за ${entry.estimate_period==='night'?'ночь':'день'}`;
+const withoutRate={daily_minimum:null,daily_maximum:null,estimate_source_days:null};
+
+function requestCover(place:Place,countryOnly:boolean){
+  return api<{cover:string;cover_credit:Credit}>(`/places/cover?country_only=${countryOnly}`,json('POST',place));
+}
 
 function Collection<T>({items,change,blank,label,render,ordered=false}:{items:T[];change:(items:T[])=>void;blank:T;label:string;render:(item:T,change:(item:T)=>void)=>ReactNode;ordered?:boolean}){
   const move=(index:number,delta:number)=>{
@@ -58,16 +64,19 @@ function atDuration(entry:Budget,days:number|null):Budget {
   const scale=(value:string)=>{
     const [whole,fraction='']=value.split('.');
     const cents=/^\d+(?:\.\d+)?$/.test(value)?BigInt(whole)*100n+BigInt(fraction.slice(0,2).padEnd(2,'0')):BigInt(Math.round(Number(value)*100));
-    const amount=cents*BigInt(count);
+    const divisor=BigInt(entry.estimate_source_days??1);
+    const amount=(cents*BigInt(count)+divisor/2n)/divisor;
     return `${amount/100n}.${String(amount%100n).padStart(2,'0')}`;
   };
   return {...entry,minimum:scale(entry.daily_minimum),maximum:scale(entry.daily_maximum)};
 }
 function MoneyRows({items,change,days,settings}:{items:Budget[];change:(value:Budget[])=>void;days:number|null;settings?:Settings}){
   const planned=items.filter(entry=>!entry.actual);
+  const hasTotal=planned.some(entry=>entry.category==='trip_total'&&Number(entry.daily_maximum??entry.maximum)>0);
+  const counted=planned.filter(entry=>hasTotal?entry.category==='trip_total':entry.category!=='trip_total');
   const average=new Map<Budget['category'],number>();
   const missing=new Set<string>();
-  for(const entry of planned){
+  for(const entry of counted){
     const value=atDuration(entry,days);
     if(entry.daily_minimum!=null&&days===null) continue;
     const rate=value.currency==='RUB'?1:Number(settings?.rates[value.currency]?.value);
@@ -76,16 +85,17 @@ function MoneyRows({items,change,days,settings}:{items:Budget[];change:(value:Bu
     average.set(value.category,(average.get(value.category)??0)+amount);
   }
   return <><p className="muted">Суммы за всю поездку на одного человека. Авиабилеты считаются туда и обратно.</p>
-    {days===null&&planned.some(entry=>entry.daily_minimum!=null)&&<p className="message warning">Укажите длительность, чтобы включить ставки за день и ночь в итог.</p>}
+    {hasTotal&&<p className="muted">В итог входит сумма категории «За всю поездку».</p>}
+    {days===null&&counted.some(entry=>entry.daily_minimum!=null)&&<p className="message warning">Укажите длительность, чтобы пересчитать оценки за поездку.</p>}
     {missing.size>0&&<p className="message warning">Для полного итога укажите курсы {Array.from(missing).join(', ')} в настройках.</p>}
     {average.size>0&&<dl className="detail-data budget-summary">{Array.from(average,([category,amount])=><div key={category}><dt>{categories[category]}</dt><dd>{rub(amount)}</dd></div>)}
       <div><dt>Итого на человека</dt><dd><strong>{rub(Array.from(average.values()).reduce((sum,value)=>sum+value,0))}</strong></dd></div>
     </dl>}
     <Collection items={planned.map(entry=>atDuration(entry,days))} change={values=>change([...values,...items.filter(entry=>entry.actual)])} blank={blankBudget} label="Статья" render={(entry,set)=><>
-      <Select label="Категория" values={categories} value={entry.category} change={value=>set({...entry,category:value as Budget['category'],daily_minimum:null,daily_maximum:null})}/>
-      {entry.daily_minimum!=null&&<p className="muted">Авторасчёт по цене за {entry.estimate_period==='night'?'ночь':'день'}. Ручная правка суммы зафиксирует её.</p>}
-      <Field label="Минимум"><input type="number" min="0" step="0.01" value={entry.minimum} onChange={event=>set({...entry,minimum:event.target.value,daily_minimum:null,daily_maximum:null})}/></Field>
-      <Field label="Максимум"><input type="number" min="0" step="0.01" value={entry.maximum} onChange={event=>set({...entry,maximum:event.target.value,daily_minimum:null,daily_maximum:null})}/></Field>
+      <Select label="Категория" values={categories} value={entry.category} change={value=>set({...entry,category:value as Budget['category'],...withoutRate})}/>
+      {entry.daily_minimum!=null&&<p className="muted">Авторасчёт по цене {budgetBasis(entry)}. Ручная правка суммы зафиксирует её.</p>}
+      <Field label="Минимум"><input type="number" min="0" step="0.01" value={entry.minimum} onChange={event=>set({...entry,minimum:event.target.value,...withoutRate})}/></Field>
+      <Field label="Максимум"><input type="number" min="0" step="0.01" value={entry.maximum} onChange={event=>set({...entry,maximum:event.target.value,...withoutRate})}/></Field>
       <Text label="Валюта (например, RUB)" value={entry.currency} onChange={currency=>set({...entry,currency})}/>
       <Text label="Дата актуальности" type="date" value={entry.checked??''} onChange={checked=>set({...entry,checked:checked||null})}/>
       <Text label="Ссылка на источник" type="url" value={entry.source} onChange={source=>set({...entry,source})}/>
@@ -112,31 +122,72 @@ function JournalForm({value,change}:{value:Journal;change:(value:Journal)=>void}
   </div>;
 }
 
-type AiResult = {draft:Partial<Card>;skipped?:string[];sources?:{url:string;title:string}[];missing_budget?:Budget['category'][]};
+type SuggestedRoute = {title:string;cities:string[];days:number;description:string};
+type AiResult = {draft:Partial<Card>&{routes?:SuggestedRoute[]};skipped?:string[];missing_budget?:Budget['category'][]};
+
+function newArticleLinks(current:Resource[],articles:Resource[]){
+  const key=(url:string)=>url.trim().split('#')[0].replace(/\/$/,'');
+  const seen=new Set(current.map(link=>key(link.url)));
+  return articles.filter(link=>{
+    const url=key(link.url);
+    if(seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  }).slice(0,Math.max(0,100-current.length));
+}
+
+async function routePlaces(route:SuggestedRoute,country:Place):Promise<Place[]>{
+  return Promise.all(route.cities.map(async name=>{
+    const params=new URLSearchParams({q:name});
+    if(country.code) params.append('country',country.code);
+    const places=await api<Place[]>(`/places/cities?${params}`).catch(()=>[]);
+    return places.find(place=>place.name.toLocaleLowerCase()===name.toLocaleLowerCase()&&
+      (country.code?place.code===country.code:place.country.toLocaleLowerCase()===country.name.toLocaleLowerCase()))??
+      {name,country:country.name,code:country.code,lat:null,lon:null,id:''};
+  }));
+}
 
 function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:string;close:()=>void;apply:(value:Partial<Card>)=>void}){
   const [section,setSection]=useState(initialSection);
   const [month,setMonth]=useState<number|null>(null);
   const [goal,setGoal]=useState('');
+  const [preferences,setPreferences]=useState('');
+  const [route,setRoute]=useState<SuggestedRoute|null>(null);
   const [selected,setSelected]=useState<string[]>([]);
   const hasPlaces=cardPlaces(card).length>0;
   const webSearch=['all','transport','attractions','budget'].includes(section);
+  const canSuggestRoute=section==='all'&&card.countries.length===1&&!card.cities.length;
+  const payload={
+    countries:card.countries.map(place=>place.name),cities:card.cities.map(place=>place.name),
+    departure:card.departure,people:card.people,days:card.days,month,kind:card.types.join(', ').slice(0,150),budget:goal,preferences,
+  };
+  const routes=useMutation({
+    mutationFn:()=>api<AiResult>('/ai',json('POST',{...payload,section:'routes'})),
+    onSuccess:()=>{setRoute(null);mutation.reset();setSelected([]);},
+  });
   const mutation=useMutation({mutationFn:async ():Promise<AiResult>=>{
-    const place=cardPlaces(card)[0];
-    const requestPhoto=()=>api<{cover:string;cover_credit:Credit}>('/places/cover',json('POST',place));
+    const chosen=canSuggestRoute?route:null;
+    const cities=chosen?await routePlaces(chosen,card.countries[0]):card.cities;
+    const duration=card.days??chosen?.days??null;
+    const place=cities[0]??cardPlaces(card)[0];
+    const requestPhoto=()=>requestCover(place,!cities.length);
     if(section==='cover') return {draft:await requestPhoto()};
     const completion=api<AiResult>('/ai',json('POST',{
-      countries:card.countries.map(place=>place.name),cities:card.cities.map(place=>place.name),
-      departure:card.departure,people:card.people,days:card.days,month,kind:card.types[0]??'',budget:goal,section,
+      ...payload,cities:cities.map(city=>city.name),days:duration,section,
     }));
-    if(section!=='all'||card.cover) return completion;
-    const [result,photo]=await Promise.all([completion,requestPhoto().catch(()=>null)]);
-    return {...result,draft:{...result.draft,...photo}};
-  },onSuccess:()=>setSelected([])});
-  const proposed=Object.entries(mutation.data?.draft??{}).filter(([key])=>key!=='cover_credit'&&key!=='budget');
+    const [result,photo]=await Promise.all([completion,section==='all'&&!card.cover?requestPhoto().catch(()=>null):null]);
+    const links=newArticleLinks(card.links,result.draft.links??[]);
+    const draft={...result.draft,...photo,...(chosen?{cities,days:duration}:{}),links:links.length?links:undefined};
+    return {...result,draft};
+  },onSuccess:({draft})=>setSelected([
+    ...(draft.links?.length?['links']:[]),
+    ...(draft.cities?.length?['cities',...(card.days===null&&draft.days?['days']:[])]:[]),
+  ])});
+  const proposed=Object.entries(mutation.data?.draft??{}).filter(([key,value])=>key!=='cover_credit'&&key!=='budget'&&value!==undefined);
   const skipped=mutation.data?.skipped??[];
   const planned=mutation.data?.draft.budget??[];
   const missing=mutation.data?.missing_budget??[];
+  const selectable=[...proposed.map(([key])=>key),...planned.map(entry=>`budget:${entry.category}`)];
   const toggle=(key:string,checked:boolean)=>setSelected(current=>checked?[...current,key]:current.filter(item=>item!==key));
   const useDraft=()=>{
     const fields:Partial<Card>=Object.fromEntries(proposed.filter(([key])=>selected.includes(key)));
@@ -149,21 +200,36 @@ function AiDialog({card,initialSection,close,apply}:{card:Card;initialSection:st
     apply(fields);
   };
   return <Dialog title="Заполнить с помощью ИИ" close={close}><div className="form-grid">
-    <Select label="Раздел" values={{all:'Вся карточка',overview:'О направлении',cover:'Обложка',seasons:'Сезонность',transport:'Транспорт и документы',attractions:'Достопримечательности',budget:'Бюджет'}} value={section} change={setSection}/>
+    <Select label="Раздел" values={{all:'Вся карточка',overview:'О направлении',cover:'Обложка',seasons:'Сезонность',transport:'Транспорт и документы',attractions:'Достопримечательности',budget:'Бюджет'}} value={section} disabled={mutation.isPending||routes.isPending} change={value=>{setSection(value);mutation.reset();setSelected([]);}}/>
     {section!=='cover'&&<><Field label="Месяц поездки"><select value={month??''} onChange={event=>setMonth(Number(event.target.value)||null)}><option value="">Не выбран</option>{fullMonths.map((value,index)=><option key={value} value={index+1}>{value}</option>)}</select></Field>
     <Text label="Желаемый бюджет" value={goal} onChange={setGoal}/></>}
-  </div><button type="button" className="button primary" disabled={!hasPlaces||mutation.isPending} onClick={()=>mutation.mutate()}><Sparkles size={17}/>{mutation.isPending?'Подготавливаем черновик…':mutation.isSuccess?'Сгенерировать снова':'Сгенерировать'}</button>
+    {canSuggestRoute&&<Field label="Пожелания к маршруту" wide><textarea rows={2} maxLength={150} value={preferences} onChange={event=>setPreferences(event.target.value)} placeholder="Например, природа и поезда, без Шанхая"/></Field>}
+  </div>
+  {canSuggestRoute&&<div>
+    <button type="button" className="button ghost" disabled={routes.isPending||mutation.isPending} onClick={()=>routes.mutate()}>{routes.isPending?'Подбираем маршруты…':'Предложить маршруты'}</button>
+    <ErrorText error={routes.error}/>
+    {!!routes.data?.draft.routes?.length&&<ul className="resource-list">{routes.data.draft.routes.map(option=><li key={option.cities.join('|')}>
+      <label className="check"><input type="radio" name="ai-route" checked={route===option} disabled={mutation.isPending} onChange={()=>{setRoute(option);mutation.reset();setSelected([]);}}/>{option.title}</label>
+      <p>{option.cities.join(' → ')} · {card.days??option.days} дн.</p><p>{option.description}</p>
+    </li>)}</ul>}
+  </div>}
+  <button type="button" className="button primary" disabled={!hasPlaces||mutation.isPending||routes.isPending} onClick={()=>mutation.mutate()}><Sparkles size={17}/>{mutation.isPending?'Подготавливаем черновик…':canSuggestRoute?(route?'Заполнить по маршруту':'Заполнить по стране'):mutation.isSuccess?'Сгенерировать снова':'Сгенерировать'}</button>
   {!hasPlaces&&<p className="muted">Укажите страну или город.</p>}
   {webSearch&&<p className="muted">Для этого раздела OpenRouter ищет статьи. Стоимость поиска входит в списание с баланса.</p>}
-  {!!mutation.data?.sources?.length&&<div className="external-links">{mutation.data.sources.map(source=><a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.title}</a>)}</div>}
   <ErrorText error={mutation.error}/>
   {skipped.length>0&&<p className="message warning" role="status">Пропущенные поля из-за неверного формата: {skipped.map(key=>cardLabels[key]??key).join(', ')}.</p>}
-  {(proposed.length>0||planned.length>0)&&<p className="muted">Выберите поля и статьи расходов, которые хотите обновить.</p>}
-  <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>toggle(key,checked)}/>{key==='cover'&&typeof value==='string'?<img src={value} alt="Предложенная обложка" loading="lazy"/>:<pre>{typeof value==='string'?value:JSON.stringify(value,null,2)}</pre>}</div>)}</div>
+  {!!selectable.length&&<button className="button ghost" type="button" onClick={()=>setSelected(selectable.every(key=>selected.includes(key))?[]:selectable)}>{selectable.every(key=>selected.includes(key))?'Снять выбор':'Выбрать все изменения'}</button>}
+  <div className="draft-list">{proposed.map(([key,value])=><div key={key}><Toggle label={cardLabels[key]??key} checked={selected.includes(key)} change={checked=>toggle(key,checked)}/>
+    {key==='cover'&&typeof value==='string'?<img src={value} alt="Предложенная обложка" loading="lazy"/>
+      :key==='links'?<ul className="resource-list">{(value as Resource[]).map(link=><li key={link.url}><a href={link.url} target="_blank" rel="noreferrer">{link.name}</a></li>)}</ul>
+      :key==='cities'?<p>{(value as Place[]).map(place=>place.name).join(' → ')}</p>
+      :<pre>{typeof value==='string'?value:JSON.stringify(value,null,2)}</pre>}
+    {key==='transport'&&!(value as Transport).sources.length&&<p className="muted">Проверьте транспорт перед поездкой. Источники для этого раздела не подтверждены.</p>}
+  </div>)}</div>
   {planned.length>0&&<div><h3>Бюджет за поездку на человека</h3><ul className="resource-list">{planned.map(entry=><li key={entry.category}>
     <Toggle label={categories[entry.category]} checked={selected.includes(`budget:${entry.category}`)} change={checked=>toggle(`budget:${entry.category}`,checked)}/>
     <p><b>{entry.minimum===entry.maximum?entry.minimum:`${entry.minimum}–${entry.maximum}`} {entry.currency}</b>
-      {entry.daily_minimum!=null&&<span> · {entry.daily_minimum===entry.daily_maximum?entry.daily_minimum:`${entry.daily_minimum}–${entry.daily_maximum}`} {entry.currency} за {entry.estimate_period==='night'?'ночь':'день'}</span>}</p>
+      {entry.daily_minimum!=null&&<span> · {entry.daily_minimum===entry.daily_maximum?entry.daily_minimum:`${entry.daily_minimum}–${entry.daily_maximum}`} {entry.currency} {budgetBasis(entry)}</span>}</p>
     <p>{entry.notes}</p><a href={entry.source} target="_blank" rel="noreferrer">Открыть источник цены</a>
   </li>)}</ul></div>}
   {missing.length>0&&<p className="message warning" role="status">Без подтверждённой цены за последние 12 месяцев: {missing.map(key=>categories[key]).join(', ')}.</p>}
@@ -205,7 +271,7 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
     onSuccess:(data,place)=>{setCard(current=>({...current,seasons:data.seasons,climate_place:place}));setClimatePeriod(data.period);},
   });
   const pickCover=useMutation({
-    mutationFn:(place:Place)=>api<{cover:string;cover_credit:Credit}>('/places/cover',json('POST',place)),
+    mutationFn:(place:Place)=>requestCover(place,!card.cities.length),
     onSuccess:data=>setCard(current=>({...current,...data,cover_override:true})),
   });
   const locationChange=(field:'countries'|'cities',value:Place[])=>setCard(current=>({...current,[field]:value,lat:null,lon:null}));
@@ -287,7 +353,7 @@ function EditForm({initial,settings}:{initial?:Destination;settings?:Settings}){
       <div className="form-actions"><Link className="button ghost" to={initial?`/destinations/${initial.id}`:'/'}>Отмена</Link><button className="button primary" type="submit" disabled={mutation.isPending}><Save size={18}/>{mutation.isPending?'Сохраняем…':'Сохранить направление'}</button></div>
     </form>
     {map&&<Dialog title="Места на карте" close={()=>setMap(false)}><Suspense fallback={<p>Загружаем карту…</p>}><PlaceMap places={destinations}/></Suspense></Dialog>}
-    {ai&&<AiDialog card={card} initialSection={ai} close={()=>setAi(undefined)} apply={value=>{setCard(current=>({...current,...value,budget:value.budget?[...value.budget,...current.budget.filter(entry=>entry.actual||!value.budget?.some(draft=>draft.category===entry.category))]:current.budget}));setAi(undefined);}}/>}
+    {ai&&<AiDialog card={card} initialSection={ai} close={()=>setAi(undefined)} apply={value=>{setCard(current=>({...current,...value,links:value.links?[...current.links,...newArticleLinks(current.links,value.links)]:current.links,budget:value.budget?[...value.budget,...current.budget.filter(entry=>entry.actual||!value.budget?.some(draft=>draft.category===entry.category))]:current.budget}));setAi(undefined);}}/>}
     {conflict&&<Dialog title="Карточка изменилась" close={()=>setConflict(undefined)}><p>Выберите, какие из ваших правок перенести в актуальную версию. Затем проверьте форму и сохраните её.</p>
       <div className="draft-list">{changedFields.map(key=><div key={key}><Toggle label={cardLabels[key]??key} checked={accepted.includes(key)} change={checked=>setAccepted(values=>checked?[...values,key]:values.filter(value=>value!==key))}/>
       <pre>{JSON.stringify({['Ваша правка']:card[key as keyof Card],['Сохранено сейчас']:conflict[key as keyof Card]},null,2)}</pre></div>)}</div>

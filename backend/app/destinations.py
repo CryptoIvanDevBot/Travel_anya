@@ -1,5 +1,5 @@
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Annotated
 from uuid import UUID
 
@@ -41,8 +41,11 @@ def units_for(people, days):
     return {"person": people, "group": 1, "day_person": days * people,
             "day_group": days, "night": max(0, days - 1), "trip": 1}
 
-def estimate_periods(item, days):
-    return max(0, days - 1) if item.details.get("estimate_period") == "night" else days
+def scaled_estimate(item, days):
+    count = max(0, days - 1) if item.details.get("estimate_period") == "night" else days
+    divisor = item.details.get("estimate_source_days") or 1
+    return tuple((Decimal(item.details[key]) * count / divisor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                 for key in ("daily_minimum", "daily_maximum"))
 
 def budget_payload(row, card=None):
     payload = {"category": row.category, "minimum": str(row.minimum), "maximum": str(row.maximum),
@@ -51,8 +54,7 @@ def budget_payload(row, card=None):
         days = card["days"] or 0
         factor = Decimal(units_for(card["people"], days)[row.unit]) / card["people"]
         if row.details.get("daily_minimum") is not None:
-            count = estimate_periods(row, days)
-            low, high = (Decimal(row.details[key]) * count for key in ("daily_minimum", "daily_maximum"))
+            low, high = scaled_estimate(row, days)
         else:
             low, high = row.minimum * factor, row.maximum * factor
         payload.update(minimum=money(low), maximum=money(high), unit="person")
@@ -66,6 +68,11 @@ def totals(items, card, rates, actual=False):
     categories = defaultdict(lambda: Decimal("0"))
     missing_days = False
     actual_rub = card.get("journal", {}).get("actual_rub") if actual else None
+    if not actual:
+        planned = [item for item in items if not item.actual]
+        overrides = [item for item in planned if item.category == "trip_total" and
+                     Decimal(item.details.get("daily_maximum") or item.maximum) > 0]
+        items = overrides or [item for item in planned if item.category != "trip_total"]
     if actual_rub is not None:
         low = high = Decimal(actual_rub)
         items = []
@@ -80,8 +87,8 @@ def totals(items, card, rates, actual=False):
             if days is None:
                 missing_days = True
                 continue
-            minimum, maximum = (Decimal(item.details[key]) for key in ("daily_minimum", "daily_maximum"))
-            factor = people * estimate_periods(item, days) * Decimal(str(rate))
+            minimum, maximum = scaled_estimate(item, days)
+            factor = people * Decimal(str(rate))
         else:
             minimum, maximum = item.minimum, item.maximum
             factor = units[item.unit] * Decimal(str(rate))
@@ -165,7 +172,7 @@ def write_card(db, member, card, row=None, action="created"):
     for pos, entry in enumerate(card.budget):
         db.add(Budget(destination_id=row.id, position=pos, category=entry.category, minimum=entry.minimum,
                       maximum=entry.maximum, currency=entry.currency, unit=entry.unit, actual=entry.actual,
-                      details=entry.model_dump(mode="json", include={"notes", "source", "checked", "daily_minimum", "daily_maximum", "estimate_period"})))
+                      details=entry.model_dump(mode="json", include={"notes", "source", "checked", "daily_minimum", "daily_maximum", "estimate_period", "estimate_source_days"})))
     record(db, member, row, action, changes)
     return row
 
