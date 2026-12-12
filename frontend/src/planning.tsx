@@ -3,7 +3,10 @@ import {Link} from 'react-router-dom';
 import {Check, GitCompareArrows, X} from 'lucide-react';
 import {Empty,ErrorText,PageTitle,Skeleton,StatusChip} from './common';
 import {CardImage,FilterControls} from './library';
-import {budgetLabel,countriesFor,fullMonths,initialFilters,months,quality,rub,seasonLabel,useList,type Destination} from './data';
+import {budgetLabel,countriesFor,criteria,fullMonths,initialFilters,months,quality,rub,seasonLabel,useList,type Destination,type Vote} from './data';
+
+const ratingFormat=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+const ratingCriteria=Object.keys(criteria) as (keyof Vote)[];
 
 export function Calendar(){
   const [filters,setFilters]=useState(initialFilters);
@@ -54,7 +57,11 @@ export function Compare({selection,toggle,clear}:{selection:string[];toggle:(id:
           <div><dt>Виза</dt><dd>{item.transport.visa||'—'}{item.transport.verify_visa&&' · проверить'}</dd></div>
           <div><dt>Время в пути</dt><dd>{item.transport.travel_time||'—'}</dd></div>
           <div><dt>Места</dt><dd>{item.attractions.map(spot=>spot.name).join(', ')||'—'}</dd></div>
-          <div><dt>Оценки участников</dt><dd>{item.ratings.map(vote=>`${vote.name} ${vote.desire}/10`).join(' · ')||'—'}</dd></div>
+          <div><dt>Итоговая оценка</dt><dd>{item.score===null?'—':`${ratingFormat.format(item.score)}/10`}</dd></div>
+          <div><dt>Оценки участников</dt><dd>{item.ratings.map(vote=>{
+            const average=ratingCriteria.reduce((sum,key)=>sum+vote[key],0)/ratingCriteria.length;
+            return `${vote.name} ${ratingFormat.format(average)}/10`;
+          }).join(' · ')||'—'}</dd></div>
         </dl></div></article>)}</div>}
     </>}</>;
 }
